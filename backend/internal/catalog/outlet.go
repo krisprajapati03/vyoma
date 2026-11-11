@@ -1,0 +1,187 @@
+package catalog
+
+import (
+	"net/http"
+	"regexp"
+	"strings"
+
+	"github.com/crew/online-pos/backend/internal/auth"
+	"github.com/crew/online-pos/backend/internal/httpx"
+	"github.com/jackc/pgx/v5"
+)
+
+type outletBrief struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Code string `json:"code"`
+	City string `json:"city"`
+}
+
+func (h *Handler) myOutlets(r *http.Request) ([]outletBrief, error) {
+	c := auth.FromContext(r.Context())
+	rows, err := h.DB.Query(r.Context(),
+		`SELECT id::text, name, code, COALESCE(city,'') FROM outlets WHERE id::text = ANY($1) ORDER BY name`, c.OutletIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []outletBrief{}
+	for rows.Next() {
+		var o outletBrief
+		if err := rows.Scan(&o.ID, &o.Name, &o.Code, &o.City); err != nil {
+			return nil, err
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}
+
+// Me returns who is logged in with FRESH permissions and the outlets they may work in.
+func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
+	c := auth.FromContext(r.Context())
+	outlets, err := h.myOutlets(r)
+	if err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	var name string
+	_ = h.DB.QueryRow(r.Context(), `SELECT name FROM users WHERE id::text=$1`, c.Subject).Scan(&name)
+	httpx.JSON(w, http.StatusOK, map[string]any{
+		"id": c.Subject, "name": name, "role": c.Role, "brand_id": c.BrandID, "perms": c.Perms, "outlets": outlets,
+		"features": auth.FeatureMap(r.Context(), h.DB, c.BrandID, "qr_ordering", "inventory"),
+	})
+}
+
+func (h *Handler) ListOutlets(w http.ResponseWriter, r *http.Request) {
+	outlets, err := h.myOutlets(r)
+	if err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, outlets)
+}
+
+// ======================= outlet profile + GST settings =======================
+
+type outletSettings struct {
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	Address         string `json:"address"`
+	City            string `json:"city"`
+	StateCode       string `json:"state_code"`
+	Phone           string `json:"phone"`
+	GSTIN           string `json:"gstin"`
+	FSSAI           string `json:"fssai"`
+	UPIID           string `json:"upi_id"`
+	TaxMode         string `json:"tax_mode"`
+	GSTRateBP       int    `json:"gst_rate_bp"`
+	PriceMode       string `json:"price_mode"`
+	ServiceChargeBP int    `json:"service_charge_bp"`
+	QREnabled       bool   `json:"qr_enabled"`
+	QRAutoAccept    bool   `json:"qr_auto_accept"`
+}
+
+func (h *Handler) GetOutlet(w http.ResponseWriter, r *http.Request) {
+	var o outletSettings
+	err := h.DB.QueryRow(r.Context(), `
+		SELECT id::text, name, COALESCE(address,''), COALESCE(city,''), COALESCE(state_code,''), COALESCE(phone,''),
+		       COALESCE(gstin,''), COALESCE(fssai,''), COALESCE(upi_id,''),
+		       tax_mode, gst_rate_bp, price_mode, service_charge_bp, qr_enabled, qr_auto_accept
+		FROM outlets WHERE id::text=$1`, auth.OutletID(r.Context())).
+		Scan(&o.ID, &o.Name, &o.Address, &o.City, &o.StateCode, &o.Phone, &o.GSTIN, &o.FSSAI, &o.UPIID,
+			&o.TaxMode, &o.GSTRateBP, &o.PriceMode, &o.ServiceChargeBP, &o.QREnabled, &o.QRAutoAccept)
+	if err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, o)
+}
+
+var (
+	gstinRe = regexp.MustCompile(`^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$`)
+	upiRe   = regexp.MustCompile(`^[a-zA-Z0-9.\-_]{2,64}@[a-zA-Z0-9]{2,32}$`)
+	fssaiRe = regexp.MustCompile(`^[0-9]{14}$`)
+)
+
+func (h *Handler) UpdateOutlet(w http.ResponseWriter, r *http.Request) {
+	var in outletSettings
+	if !httpx.Decode(w, r, &in) {
+		return
+	}
+	in.Name = strings.TrimSpace(in.Name)
+	in.GSTIN = strings.ToUpper(strings.TrimSpace(in.GSTIN))
+	in.UPIID = strings.TrimSpace(in.UPIID)
+	in.FSSAI = strings.TrimSpace(in.FSSAI)
+
+	var msg string
+	switch {
+	case in.Name == "" || len(in.Name) > 120:
+		msg = "outlet name is required"
+	case in.TaxMode != "regular_gst" && in.TaxMode != "composition" && in.TaxMode != "no_tax":
+		msg = "invalid tax mode"
+	case in.PriceMode != "exclusive" && in.PriceMode != "inclusive":
+		msg = "invalid price mode"
+	case in.GSTRateBP < 0 || in.GSTRateBP > 2800:
+		msg = "GST rate must be between 0% and 28%"
+	case in.ServiceChargeBP < 0 || in.ServiceChargeBP > 2000:
+		msg = "service charge must be between 0% and 20%"
+	case in.TaxMode == "regular_gst" && in.GSTIN != "" && !gstinRe.MatchString(in.GSTIN):
+		msg = "GSTIN is not valid (15 characters, for example 27ABCDE1234F1Z5)"
+	case in.UPIID != "" && !upiRe.MatchString(in.UPIID):
+		msg = "UPI ID is not valid (for example shopname@bank)"
+	case in.FSSAI != "" && !fssaiRe.MatchString(in.FSSAI):
+		msg = "FSSAI number must be 14 digits"
+	case len(in.StateCode) > 2:
+		msg = "invalid state code"
+	}
+	if msg == "" && in.QREnabled && !auth.FeatureOn(r.Context(), h.DB, brandID(r), "qr_ordering") {
+		httpx.Error(w, http.StatusForbidden, "QR ordering is not included in your plan. Contact support to upgrade")
+		return
+	}
+	if msg != "" {
+		httpx.Error(w, http.StatusBadRequest, msg)
+		return
+	}
+	_, err := h.DB.Exec(r.Context(), `
+		UPDATE outlets SET name=$2, address=NULLIF($3,''), city=NULLIF($4,''), state_code=NULLIF($5,''), phone=NULLIF($6,''),
+		       gstin=NULLIF($7,''), fssai=NULLIF($8,''), upi_id=NULLIF($9,''),
+		       tax_mode=$10, gst_rate_bp=$11, price_mode=$12, service_charge_bp=$13, qr_enabled=$14, qr_auto_accept=$15
+		WHERE id::text=$1`,
+		auth.OutletID(r.Context()), in.Name, in.Address, in.City, in.StateCode, in.Phone,
+		in.GSTIN, in.FSSAI, in.UPIID, in.TaxMode, in.GSTRateBP, in.PriceMode, in.ServiceChargeBP, in.QREnabled, in.QRAutoAccept)
+	if err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// ======================= first-time setup checklist =======================
+
+// SetupStatus tells the Admin panel what is still missing, and tells POS/waiter
+// whether the restaurant is ready to take orders.
+func (h *Handler) SetupStatus(w http.ResponseWriter, r *http.Request) {
+	var s struct {
+		Categories int  `json:"categories"`
+		Items      int  `json:"items"`
+		Tables     int  `json:"tables"`
+		Staff      int  `json:"staff"`
+		HasUPI     bool `json:"has_upi"`
+		Ready      bool `json:"ready_for_orders"`
+	}
+	err := h.DB.QueryRow(r.Context(), `
+		SELECT
+		 (SELECT count(*) FROM categories WHERE brand_id::text=$1 AND is_active),
+		 (SELECT count(*) FROM items WHERE brand_id::text=$1 AND is_active),
+		 (SELECT count(*) FROM dining_tables WHERE outlet_id::text=$2 AND is_active),
+		 (SELECT count(*) FROM users WHERE brand_id::text=$1 AND is_active),
+		 (SELECT COALESCE(upi_id,'') <> '' FROM outlets WHERE id::text=$2)`,
+		brandID(r), auth.OutletID(r.Context())).
+		Scan(&s.Categories, &s.Items, &s.Tables, &s.Staff, &s.HasUPI)
+	if err != nil && err != pgx.ErrNoRows {
+		httpx.Fail(w, err)
+		return
+	}
+	s.Ready = s.Categories > 0 && s.Items > 0 && s.Tables > 0
+	httpx.JSON(w, http.StatusOK, s)
+}

@@ -1,0 +1,60 @@
+<script setup>
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { useRoute } from 'vue-router'
+import { useAuth } from '@/stores/auth'
+import { useCart } from '@/stores/cart'
+import { useLive } from '@/stores/live'
+import { useShift } from '@/stores/shift'
+import HeaderControls from '@shared/ui/HeaderControls.vue'
+import NotificationBell from '@/components/NotificationBell.vue'
+import QrInbox from '@/components/QrInbox.vue'
+import ShiftModal from '@/components/ShiftModal.vue'
+
+const route = useRoute()
+const auth = useAuth()
+const cart = useCart()
+const live = useLive()
+const shift = useShift()
+const showShift = ref(false)
+
+const titles = { '/pos': 'POS', '/waiter': 'Waiter', '/kitchen': 'Kitchen' }
+const hasShift = computed(() => auth.can('shift.manage'))
+
+onMounted(() => {
+  live.start()
+  if (hasShift.value) shift.load().catch(() => {})
+})
+onBeforeUnmount(() => live.stop())
+
+function beforeLogout() {
+  cart.$reset() // the next person on a shared device starts clean
+  live.stop()
+}
+</script>
+
+<template>
+  <div class="shell">
+    <header class="top">
+      <strong class="brand">{{ titles[route.path] || 'POS' }}</strong>
+      <button v-if="hasShift" class="btn btn-sm" :class="shift.isOpen ? 'btn-outline' : ''" @click="showShift = true">
+        {{ shift.isOpen ? 'Shift open' : 'Open shift' }}
+      </button>
+      <span class="spacer" />
+      <QrInbox v-if="auth.can('qr.approve')" />
+      <NotificationBell />
+      <HeaderControls @before-logout="beforeLogout" />
+    </header>
+    <main class="main"><router-view /></main>
+    <ShiftModal v-if="showShift" @close="showShift = false" />
+  </div>
+</template>
+
+<style scoped>
+.shell { height: 100dvh; display: flex; flex-direction: column; }
+.top {
+  display: flex; align-items: center; gap: 8px; padding: 8px 12px; min-height: 52px; flex-wrap: wrap;
+  background: var(--c-surface); border-bottom: 1px solid var(--c-border);
+}
+.brand { font-size: 16px; letter-spacing: .3px; margin-right: 4px; }
+.main { flex: 1; min-height: 0; overflow: auto; }
+</style>

@@ -1,0 +1,121 @@
+/**
+ * ONE FILE TO CHANGE ALL COLORS.
+ * ------------------------------------------------------------
+ * Every screen (POS, Waiter, Kitchen, Admin, CRM, QR menu) reads colors
+ * from CSS variables that are generated from this file.
+ * Never write a color code (#fff, rgb(), etc.) anywhere else.
+ * In CSS use:   color: var(--c-text);   background: var(--c-surface);
+ *
+ * Current palette: Black / Gray / White.
+ */
+
+export const palette = {
+  light: {
+    // page + surfaces
+    bg: '#f4f4f5',          // app background
+    surface: '#ffffff',     // cards, panels, modals
+    surfaceAlt: '#fafafa',  // table rows, subtle panels
+    // borders
+    border: '#e4e4e7',
+    borderStrong: '#d4d4d8',
+    // text
+    text: '#18181b',        // main text
+    textMuted: '#71717a',   // secondary text
+    textFaint: '#a1a1aa',   // placeholders, disabled
+    // brand / primary action (black button, white text)
+    primary: '#18181b',
+    primaryHover: '#27272a',
+    onPrimary: '#ffffff',
+    // secondary action (gray button)
+    secondary: '#e4e4e7',
+    secondaryHover: '#d4d4d8',
+    onSecondary: '#18181b',
+    // selected / active item
+    active: '#18181b',
+    onActive: '#ffffff',
+    // hover background for lists and menus
+    hover: '#f0f0f1',
+    // overlay behind modals
+    overlay: 'rgba(0, 0, 0, 0.45)',
+    // status colors kept in gray scale; use label text + weight, not hue
+    statusFree: '#ffffff',
+    statusBusy: '#d4d4d8',
+    statusBill: '#52525b',
+    onStatusBill: '#ffffff',
+    // thermal bill preview is always black on white (it is paper)
+    paper: '#ffffff',
+    paperInk: '#000000',
+    // shadow
+    shadow: 'rgba(0, 0, 0, 0.08)',
+  },
+
+  dark: {
+    bg: '#09090b',
+    surface: '#18181b',
+    surfaceAlt: '#1f1f23',
+    border: '#27272a',
+    borderStrong: '#3f3f46',
+    text: '#fafafa',
+    textMuted: '#a1a1aa',
+    textFaint: '#71717a',
+    primary: '#fafafa',
+    primaryHover: '#e4e4e7',
+    onPrimary: '#18181b',
+    secondary: '#27272a',
+    secondaryHover: '#3f3f46',
+    onSecondary: '#fafafa',
+    active: '#fafafa',
+    onActive: '#18181b',
+    hover: '#222226',
+    overlay: 'rgba(0, 0, 0, 0.65)',
+    statusFree: '#18181b',
+    statusBusy: '#3f3f46',
+    statusBill: '#d4d4d8',
+    onStatusBill: '#18181b',
+    paper: '#ffffff',
+    paperInk: '#000000',
+    shadow: 'rgba(0, 0, 0, 0.5)',
+  },
+}
+
+/** camelCase -> --c-camel-case */
+const toVar = (key) => '--c-' + key.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase())
+
+function cssBlock(selector, colors) {
+  const lines = Object.entries(colors).map(([k, v]) => `  ${toVar(k)}: ${v};`)
+  return `${selector} {\n${lines.join('\n')}\n}`
+}
+
+/** Builds the full CSS text for both themes. */
+export function buildThemeCss() {
+  return [
+    cssBlock(':root', palette.light),
+    cssBlock(':root[data-theme="dark"]', palette.dark),
+  ].join('\n\n')
+}
+
+/** Injects the palette into the page. Called once at app start. */
+export function applyPalette() {
+  let el = document.getElementById('app-palette')
+  if (!el) {
+    el = document.createElement('style')
+    el.id = 'app-palette'
+    document.head.appendChild(el)
+  }
+  el.textContent = buildThemeCss()
+}
+
+export function setTheme(mode) {
+  const m = mode === 'dark' ? 'dark' : 'light'
+  document.documentElement.dataset.theme = m
+  // phone browser / installed-app title bar follows the theme
+  const meta = document.querySelector('meta[name="theme-color"]')
+  if (meta) meta.setAttribute('content', palette[m].surface)
+  try { localStorage.setItem('theme', m) } catch (_) { /* ignore */ }
+}
+
+export function initTheme() {
+  let mode = 'light'
+  try { mode = localStorage.getItem('theme') || 'light' } catch (_) { /* ignore */ }
+  setTheme(mode)
+}

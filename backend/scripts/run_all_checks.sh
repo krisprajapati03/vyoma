@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Runs every API check suite, each against a FRESH database (pos_test) and its own server on :8090.
+# Your demo data in the `pos` database is never touched.
+#   Needs: Docker container pos_postgres running, Go installed.      Usage: bash scripts/run_all_checks.sh
+cd "$(dirname "$0")/.." || exit 1
+export PATH="/c/Program Files/Go/bin:$PATH"
+
+PORT=8090
+DB=pos_test
+export PGDB=$DB
+export JWT_SECRET="local-dev-secret-please-change-0123456789" APP_ENV=local HTTP_ADDR=":$PORT" API="http://localhost:$PORT"
+export DATABASE_URL="postgres://pos:pos_local_pass@localhost:5433/$DB?sslmode=disable"
+
+go build -o bin/server.exe ./cmd/server || exit 1
+
+stop() {
+  local pid
+  pid=$(netstat -ano | grep ":$PORT " | grep LISTENING | awk '{print $5}' | head -1)
+  [ -n "$pid" ] && taskkill //PID "$pid" //F >/dev/null 2>&1
+  sleep 1
+}
+fresh() {
+  stop
+  docker exec pos_postgres psql -U pos -d postgres -q -c "DROP DATABASE IF EXISTS $DB" -c "CREATE DATABASE $DB" >/dev/null 2>&1
+  (./bin/server.exe > /tmp/api_test.log 2>&1 &)
+  for _ in $(seq 1 30); do curl -s "$API/health" >/dev/null 2>&1 && break; sleep 1; done
+  go run ./cmd/seed >/dev/null 2>&1
+}
+
+bad=0
+for s in ${@:-rbac orders inventory hr reports crm plans}; do
+  fresh
+  if [ "$s" = reports ]; then
+    docker exec -i pos_postgres psql -U pos -d $DB -q -v ON_ERROR_STOP=1 < scripts/reports_fixtures.sql >/dev/null 2>&1
+  fi
+  echo "=== $s"
+  out=$(timeout 400 bash "scripts/${s}_check.sh" 2>&1)
+  echo "$out" | grep -E "FAIL|passed[:=]|failed[:=]" | head -12
+  echo "$out" | grep -qE "failed[:=] *0" || bad=1
+done
+stop
+echo
+[ $bad -eq 0 ] && echo "ALL SUITES PASSED" || echo "SOME SUITES FAILED"
+exit $bad

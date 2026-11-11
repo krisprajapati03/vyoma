@@ -1,0 +1,222 @@
+package orders
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+
+	"github.com/crew/online-pos/backend/internal/httpx"
+	"github.com/jackc/pgx/v5"
+)
+
+type Ticket struct {
+	ID        string     `json:"id"`
+	No        int        `json:"no"`
+	Status    string     `json:"status"`
+	Source    string     `json:"source"`
+	OrderID   string     `json:"order_id"`
+	Label     string     `json:"label"`
+	CreatedAt time.Time  `json:"created_at"`
+	Items     []ItemView `json:"items"`
+}
+
+// Tickets lists the KOTs the kitchen (and the waiters) must act on. ?pending=1 lists QR orders waiting for approval.
+func (h *Handler) Tickets(w http.ResponseWriter, r *http.Request) {
+	statuses := []string{"new", "preparing", "ready"}
+	if r.URL.Query().Get("pending") == "1" {
+		if !claims(r).Has("qr.approve") {
+			httpx.Error(w, http.StatusForbidden, "you do not have permission")
+			return
+		}
+		statuses = []string{"pending_approval"}
+	}
+	rows, err := h.DB.Query(r.Context(), `
+		SELECT k.id::text, k.kot_no, k.status, k.source, k.order_id::text, o.order_type, o.order_no, COALESCE(t.name,''), k.created_at
+		FROM kots k JOIN orders o ON o.id=k.order_id LEFT JOIN dining_tables t ON t.id=o.table_id
+		WHERE k.outlet_id::text=$1 AND k.status = ANY($2) ORDER BY k.created_at`, outletOf(r), statuses)
+	if err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	out := []Ticket{}
+	idx := map[string]int{}
+	ids := []string{}
+	for rows.Next() {
+		var t Ticket
+		var otype, tname string
+		var no int
+		if err := rows.Scan(&t.ID, &t.No, &t.Status, &t.Source, &t.OrderID, &otype, &no, &tname, &t.CreatedAt); err != nil {
+			rows.Close()
+			httpx.Fail(w, err)
+			return
+		}
+		t.Label = label(otype, tname, no)
+		t.Items = []ItemView{}
+		idx[t.ID] = len(out)
+		ids = append(ids, t.ID)
+		out = append(out, t)
+	}
+	rows.Close()
+	if len(ids) > 0 {
+		irows, err := h.DB.Query(r.Context(), `
+			SELECT id::text, kot_id::text, item_id::text, name, quantity, unit_price, COALESCE(note,''), status, COALESCE(void_reason,''), outside_gst, weight_g
+			FROM order_items WHERE kot_id::text = ANY($1) ORDER BY created_at, id`, ids)
+		if err != nil {
+			httpx.Fail(w, err)
+			return
+		}
+		defer irows.Close()
+		for irows.Next() {
+			var it ItemView
+			if err := irows.Scan(&it.ID, &it.KotID, &it.ItemID, &it.Name, &it.Qty, &it.UnitPrice, &it.Note, &it.Status, &it.VoidReason, &it.OutsideGST, &it.WeightG); err != nil {
+				httpx.Fail(w, err)
+				return
+			}
+			if it.KotID != nil {
+				if i, ok := idx[*it.KotID]; ok {
+					out[i].Items = append(out[i].Items, it)
+				}
+			}
+		}
+	}
+	httpx.JSON(w, http.StatusOK, out)
+}
+
+// allowed next steps: the kitchen cooks, the floor (waiter / cashier) serves.
+var kitchenMoves = map[string][]string{"new": {"preparing", "ready"}, "preparing": {"ready", "new"}, "ready": {"preparing"}}
+var floorMoves = map[string][]string{"ready": {"served"}}
+
+func canMove(moves map[string][]string, from, to string) bool {
+	for _, t := range moves[from] {
+		if t == to {
+			return true
+		}
+	}
+	return false
+}
+
+// KotStatus moves a ticket along: new -> preparing -> ready -> served.
+func (h *Handler) KotStatus(w http.ResponseWriter, r *http.Request) {
+	id, ok := httpx.ID(w, r, "id")
+	if !ok {
+		return
+	}
+	var in struct {
+		Status string `json:"status"`
+	}
+	if !httpx.Decode(w, r, &in) {
+		return
+	}
+	c := claims(r)
+	outlet := outletOf(r)
+	var from, orderID string
+	var kotNo int
+	err := h.DB.QueryRow(r.Context(), `SELECT status, order_id::text, kot_no FROM kots WHERE id::text=$1 AND outlet_id::text=$2`, id, outlet).Scan(&from, &orderID, &kotNo)
+	if errors.Is(err, pgx.ErrNoRows) {
+		httpx.Error(w, http.StatusNotFound, "ticket not found")
+		return
+	} else if err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	allowed := (c.Has("kitchen.view") && canMove(kitchenMoves, from, in.Status)) ||
+		(c.Has("order.create") && canMove(floorMoves, from, in.Status))
+	if !allowed {
+		httpx.Error(w, http.StatusConflict, fmt.Sprintf("a ticket that is %q cannot be changed to %q by you", from, in.Status))
+		return
+	}
+	tag, err := h.DB.Exec(r.Context(), `
+		UPDATE kots SET status=$2,
+		       ready_at  = CASE WHEN $2='ready'  THEN now() ELSE ready_at END,
+		       served_at = CASE WHEN $2='served' THEN now() ELSE served_at END
+		WHERE id::text=$1 AND status=$3`, id, in.Status, from)
+	if err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		httpx.Error(w, http.StatusConflict, "someone just changed this ticket")
+		return
+	}
+	h.N.Event(outlet, nil, "kot.updated", map[string]any{"kot_id": id, "status": in.Status, "order_id": orderID})
+	if in.Status == "ready" {
+		var lbl string
+		var otype, tname string
+		var no int
+		_ = h.DB.QueryRow(r.Context(), `SELECT o.order_type, o.order_no, COALESCE(t.name,'') FROM orders o LEFT JOIN dining_tables t ON t.id=o.table_id WHERE o.id::text=$1`, orderID).Scan(&otype, &no, &tname)
+		lbl = label(otype, tname, no)
+		h.N.Send(r.Context(), outlet, []string{"waiter", "cashier"}, "kot.ready", "Ready to serve: "+lbl, fmt.Sprintf("KOT #%d is ready", kotNo),
+			map[string]any{"kot_id": id, "order_id": orderID})
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// ApproveKot lets staff accept a QR customer's order: it then goes to the kitchen.
+func (h *Handler) ApproveKot(w http.ResponseWriter, r *http.Request) {
+	h.decideKot(w, r, true)
+}
+
+func (h *Handler) RejectKot(w http.ResponseWriter, r *http.Request) {
+	h.decideKot(w, r, false)
+}
+
+func (h *Handler) decideKot(w http.ResponseWriter, r *http.Request, approve bool) {
+	id, ok := httpx.ID(w, r, "id")
+	if !ok {
+		return
+	}
+	outlet := outletOf(r)
+	c := claims(r)
+	tx, err := h.DB.Begin(r.Context())
+	if err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	defer tx.Rollback(r.Context())
+	var orderID string
+	var kotNo int
+	err = tx.QueryRow(r.Context(), `SELECT order_id::text, kot_no FROM kots WHERE id::text=$1 AND outlet_id::text=$2 AND status='pending_approval' FOR UPDATE`, id, outlet).Scan(&orderID, &kotNo)
+	if errors.Is(err, pgx.ErrNoRows) {
+		httpx.Error(w, http.StatusConflict, "this order was already handled")
+		return
+	} else if err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	var items int
+	if approve {
+		_, err = tx.Exec(r.Context(), `UPDATE kots SET status='new' WHERE id::text=$1`, id)
+		_ = tx.QueryRow(r.Context(), `SELECT COALESCE(sum(quantity),0) FROM order_items WHERE kot_id::text=$1 AND status='active'`, id).Scan(&items)
+	} else {
+		if _, err = tx.Exec(r.Context(), `UPDATE kots SET status='cancelled' WHERE id::text=$1`, id); err == nil {
+			_, err = tx.Exec(r.Context(), `UPDATE order_items SET status='void', void_reason='declined by staff', voided_by=$2::uuid WHERE kot_id::text=$1 AND status='active'`, id, c.Subject)
+		}
+	}
+	if err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	// a declined first order leaves an empty order behind: close it but keep the table for the seated guests
+	if !approve {
+		var left int
+		_ = tx.QueryRow(r.Context(), `SELECT count(*) FROM order_items WHERE order_id::text=$1 AND status='active'`, orderID).Scan(&left)
+		if left == 0 {
+			_, _ = tx.Exec(r.Context(), `UPDATE orders SET status='cancelled', closed_at=now(), notes=COALESCE(notes||E'\n','')||'order declined' WHERE id::text=$1 AND status='open'`, orderID)
+		}
+	}
+	audit(r.Context(), tx, c.BrandID, outlet, c.Subject, map[bool]string{true: "qr.order_approved", false: "qr.order_declined"}[approve], "kot", id, nil)
+	if err := tx.Commit(r.Context()); err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	if approve {
+		var otype, tname string
+		var no int
+		_ = h.DB.QueryRow(r.Context(), `SELECT o.order_type, o.order_no, COALESCE(t.name,'') FROM orders o LEFT JOIN dining_tables t ON t.id=o.table_id WHERE o.id::text=$1`, orderID).Scan(&otype, &no, &tname)
+		h.NotifyKOT(r, outlet, &KOTResult{OrderID: orderID, KotID: id, Label: label(otype, tname, no), KotNo: kotNo, ItemCount: items})
+	}
+	h.N.Event(outlet, nil, "kot.updated", map[string]any{"kot_id": id, "order_id": orderID})
+	h.N.Event(outlet, []string{"cashier", "waiter"}, "table.updated", map[string]any{"order_id": orderID})
+	w.WriteHeader(http.StatusNoContent)
+}

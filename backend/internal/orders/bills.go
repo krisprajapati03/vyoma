@@ -1,0 +1,530 @@
+package orders
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/crew/online-pos/backend/internal/billing"
+	"github.com/crew/online-pos/backend/internal/hooks"
+	"github.com/crew/online-pos/backend/internal/httpx"
+	"github.com/jackc/pgx/v5"
+)
+
+type outletInfo struct {
+	Name    string `json:"name"`
+	Address string `json:"address"`
+	City    string `json:"city"`
+	Phone   string `json:"phone"`
+	GSTIN   string `json:"gstin"`
+	FSSAI   string `json:"fssai"`
+	UPIID   string `json:"upi_id"`
+}
+
+type BillDetail struct {
+	Bill      *BillView  `json:"bill"`
+	Outlet    outletInfo `json:"outlet"`
+	OrderID   string     `json:"order_id"`
+	Label     string     `json:"label"`
+	TableName string     `json:"table_name"`
+	OrderType string     `json:"order_type"`
+	Lines     []ItemView `json:"lines"` // active lines only
+}
+
+func billDetail(ctx context.Context, d dbq, outletID, billID string) (*BillDetail, error) {
+	b, err := loadBill(ctx, d, "o.id::text=$1", billID)
+	if err != nil {
+		return nil, err
+	}
+	bd := &BillDetail{Bill: b, Lines: []ItemView{}}
+	var no int
+	err = d.QueryRow(ctx, `
+		SELECT o.id::text, o.order_type, o.order_no, COALESCE(t.name,''),
+		       ou.name, COALESCE(ou.address,''), COALESCE(ou.city,''), COALESCE(ou.phone,''),
+		       COALESCE(ou.gstin,''), COALESCE(ou.fssai,''), COALESCE(ou.upi_id,'')
+		FROM bills b JOIN orders o ON o.id=b.order_id JOIN outlets ou ON ou.id=b.outlet_id LEFT JOIN dining_tables t ON t.id=o.table_id
+		WHERE b.id::text=$1 AND b.outlet_id::text=$2`, billID, outletID).
+		Scan(&bd.OrderID, &bd.OrderType, &no, &bd.TableName, &bd.Outlet.Name, &bd.Outlet.Address, &bd.Outlet.City,
+			&bd.Outlet.Phone, &bd.Outlet.GSTIN, &bd.Outlet.FSSAI, &bd.Outlet.UPIID)
+	if err != nil {
+		return nil, err
+	}
+	bd.Label = label(bd.OrderType, bd.TableName, no)
+	rows, err := d.Query(ctx, `
+		SELECT id::text, kot_id::text, item_id::text, name, quantity, unit_price, COALESCE(note,''), status, '', outside_gst, weight_g
+		FROM order_items WHERE order_id::text=$1 AND status='active' ORDER BY created_at, id`, bd.OrderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var it ItemView
+		if err := rows.Scan(&it.ID, &it.KotID, &it.ItemID, &it.Name, &it.Qty, &it.UnitPrice, &it.Note, &it.Status, &it.VoidReason, &it.OutsideGST, &it.WeightG); err != nil {
+			return nil, err
+		}
+		bd.Lines = append(bd.Lines, it)
+	}
+	return bd, rows.Err()
+}
+
+type taxSettings struct {
+	TaxMode, PriceMode string
+	RateBP, ServiceBP  int
+}
+
+// calcOrder prices the active lines of an order with the given tax snapshot and discount.
+func calcOrder(ctx context.Context, d dbq, orderID string, ts taxSettings, dtype string, dvalue int64) (billing.Result, error) {
+	rows, err := d.Query(ctx, `SELECT (unit_price + modifiers_total) * quantity, outside_gst FROM order_items WHERE order_id::text=$1 AND status='active'`, orderID)
+	if err != nil {
+		return billing.Result{}, err
+	}
+	defer rows.Close()
+	var lines []billing.Line
+	for rows.Next() {
+		var l billing.Line
+		if err := rows.Scan(&l.Amount, &l.OutsideGST); err != nil {
+			return billing.Result{}, err
+		}
+		lines = append(lines, l)
+	}
+	if len(lines) == 0 {
+		return billing.Result{}, userErr(409, "there are no items to bill")
+	}
+	res, err := billing.Calculate(billing.Input{
+		Lines: lines, TaxMode: billing.TaxMode(ts.TaxMode), GSTRateBP: ts.RateBP, PriceMode: billing.PriceMode(ts.PriceMode),
+		ServiceChargeBP: ts.ServiceBP, DiscountType: billing.DiscountType(dtype), DiscountValue: dvalue,
+	})
+	if err != nil {
+		return res, userErr(400, "%s", err.Error())
+	}
+	return res, nil
+}
+
+// GenerateBill creates (or refreshes) the bill of an order. The invoice number is issued once and never reused.
+func (h *Handler) GenerateBill(w http.ResponseWriter, r *http.Request) {
+	oid, ok := httpx.ID(w, r, "id")
+	if !ok {
+		return
+	}
+	var in struct {
+		DiscountType  string `json:"discount_type"`
+		DiscountValue int64  `json:"discount_value"`
+	}
+	if !httpx.Decode(w, r, &in) {
+		return
+	}
+	c := claims(r)
+	outlet := outletOf(r)
+	if in.DiscountType != "" && !c.Has("discount.apply") {
+		httpx.Error(w, http.StatusForbidden, "you do not have permission to give discounts")
+		return
+	}
+
+	tx, err := h.DB.Begin(r.Context())
+	if err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	defer tx.Rollback(r.Context())
+	tableID, status, err := lockOrder(r, tx, oid)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	if status != "open" && status != "billed" {
+		httpx.Error(w, http.StatusConflict, "this order is already closed")
+		return
+	}
+
+	var code string
+	var ts taxSettings
+	if err := tx.QueryRow(r.Context(), `SELECT code, tax_mode, price_mode, gst_rate_bp, service_charge_bp FROM outlets WHERE id::text=$1`, outlet).
+		Scan(&code, &ts.TaxMode, &ts.PriceMode, &ts.RateBP, &ts.ServiceBP); err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	res, err := calcOrder(r.Context(), tx, oid, ts, in.DiscountType, in.DiscountValue)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+
+	var billID string
+	err = tx.QueryRow(r.Context(), `SELECT id::text FROM bills WHERE order_id::text=$1 AND status='unpaid' FOR UPDATE`, oid).Scan(&billID)
+	switch {
+	case err == nil: // refresh the existing unpaid bill; same invoice number
+		_, err = tx.Exec(r.Context(), `
+			UPDATE bills SET document_type=$2, tax_mode=$3, gst_rate_bp=$4, price_mode=$5, service_charge_bp=$6, subtotal=$7,
+			       discount_type=NULLIF($8,''), discount_value=$9, discount_amount=$10, service_charge=$11, taxable_value=$12,
+			       cgst=$13, sgst=$14, non_gst_amount=$15, round_off=$16, grand_total=$17, generated_by=$18::uuid,
+			       discount_by=CASE WHEN $8 <> '' THEN $18::uuid END
+			WHERE id::text=$1`,
+			billID, res.DocumentType, ts.TaxMode, ts.RateBP, ts.PriceMode, ts.ServiceBP, res.Subtotal, in.DiscountType, in.DiscountValue,
+			res.DiscountAmount, res.ServiceCharge, res.TaxableValue, res.CGST, res.SGST, res.NonGSTAmount, res.RoundOff, res.GrandTotal, c.Subject)
+	case errors.Is(err, pgx.ErrNoRows):
+		var n int
+		if err := tx.QueryRow(r.Context(), `
+			INSERT INTO invoice_counters (outlet_id, fin_year, last_number) VALUES ($1::uuid,$2,1)
+			ON CONFLICT (outlet_id, fin_year) DO UPDATE SET last_number = invoice_counters.last_number + 1 RETURNING last_number`,
+			outlet, finYear(time.Now())).Scan(&n); err != nil {
+			httpx.Fail(w, err)
+			return
+		}
+		invoice := fmt.Sprintf("%s/%s/%06d", code, finYear(time.Now()), n)
+		err = tx.QueryRow(r.Context(), `
+			INSERT INTO bills (order_id, outlet_id, invoice_no, document_type, tax_mode, gst_rate_bp, price_mode, service_charge_bp,
+			       subtotal, discount_type, discount_value, discount_amount, service_charge, taxable_value, cgst, sgst, non_gst_amount,
+			       round_off, grand_total, generated_by, discount_by)
+			VALUES ($1::uuid,$2::uuid,$3,$4,$5,$6,$7,$8,$9,NULLIF($10,''),$11,$12,$13,$14,$15,$16,$17,$18,$19,$20::uuid,
+			       CASE WHEN $10 <> '' THEN $20::uuid END) RETURNING id::text`,
+			oid, outlet, invoice, res.DocumentType, ts.TaxMode, ts.RateBP, ts.PriceMode, ts.ServiceBP, res.Subtotal, in.DiscountType,
+			in.DiscountValue, res.DiscountAmount, res.ServiceCharge, res.TaxableValue, res.CGST, res.SGST, res.NonGSTAmount,
+			res.RoundOff, res.GrandTotal, c.Subject).Scan(&billID)
+	}
+	if err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	if _, err := tx.Exec(r.Context(), `UPDATE orders SET status='billed', bill_requested_at=COALESCE(bill_requested_at, now()) WHERE id::text=$1`, oid); err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	if tableID != nil {
+		if _, err := tx.Exec(r.Context(), `UPDATE dining_tables SET status='bill_requested' WHERE id::text=$1`, *tableID); err != nil {
+			httpx.Fail(w, err)
+			return
+		}
+	}
+	if in.DiscountType != "" {
+		audit(r.Context(), tx, c.BrandID, outlet, c.Subject, "discount.apply", "bill", billID, map[string]any{"type": in.DiscountType, "value": in.DiscountValue, "amount": res.DiscountAmount})
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	h.N.Event(outlet, []string{"cashier", "waiter"}, "table.updated", map[string]any{"order_id": oid})
+	bd, err := billDetail(r.Context(), h.DB, outlet, billID)
+	if err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, bd)
+}
+
+// GetBill returns a bill for printing. ?reprint=1 needs bill.reprint and leaves an audit trail.
+func (h *Handler) GetBill(w http.ResponseWriter, r *http.Request) {
+	id, ok := httpx.ID(w, r, "id")
+	if !ok {
+		return
+	}
+	c := claims(r)
+	if r.URL.Query().Get("reprint") == "1" {
+		if !c.Has("bill.reprint") {
+			httpx.Error(w, http.StatusForbidden, "you do not have permission to reprint bills")
+			return
+		}
+		audit(r.Context(), h.DB, c.BrandID, outletOf(r), c.Subject, "bill.reprint", "bill", id, nil)
+	}
+	bd, err := billDetail(r.Context(), h.DB, outletOf(r), id)
+	if err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, bd)
+}
+
+// ======================= payment =======================
+
+type payIn struct {
+	Payments []struct {
+		Method    string `json:"method"`
+		Amount    int64  `json:"amount"`
+		Reference string `json:"reference"`
+	} `json:"payments"`
+	ExpectedTotal int64 `json:"expected_total"` // what the cashier saw; refused if the order changed meanwhile
+}
+
+// Pay settles the bill (single or split payment) and frees the table.
+func (h *Handler) Pay(w http.ResponseWriter, r *http.Request) {
+	bid, ok := httpx.ID(w, r, "id")
+	if !ok {
+		return
+	}
+	var in payIn
+	if !httpx.Decode(w, r, &in) {
+		return
+	}
+	c := claims(r)
+	outlet := outletOf(r)
+	if len(in.Payments) == 0 || len(in.Payments) > 6 {
+		httpx.Error(w, http.StatusBadRequest, "add the payment (up to 6 parts)")
+		return
+	}
+	var sum int64
+	for _, p := range in.Payments {
+		if p.Method != "cash" && p.Method != "upi" && p.Method != "card" && p.Method != "other" {
+			httpx.Error(w, http.StatusBadRequest, "payment method must be cash, upi, card or other")
+			return
+		}
+		if p.Amount <= 0 || len(p.Reference) > 60 {
+			httpx.Error(w, http.StatusBadRequest, "each payment needs an amount above zero")
+			return
+		}
+		sum += p.Amount
+	}
+
+	tx, err := h.DB.Begin(r.Context())
+	if err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	defer tx.Rollback(r.Context())
+
+	var oid, status, dtype string
+	var dvalue int64
+	var ts taxSettings
+	err = tx.QueryRow(r.Context(), `
+		SELECT b.order_id::text, b.status, COALESCE(b.discount_type,''), b.discount_value, b.tax_mode, b.price_mode, b.gst_rate_bp, b.service_charge_bp
+		FROM bills b WHERE b.id::text=$1 AND b.outlet_id::text=$2 FOR UPDATE`, bid, outlet).
+		Scan(&oid, &status, &dtype, &dvalue, &ts.TaxMode, &ts.PriceMode, &ts.RateBP, &ts.ServiceBP)
+	if errors.Is(err, pgx.ErrNoRows) {
+		httpx.Error(w, http.StatusNotFound, "bill not found")
+		return
+	} else if err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	if status != "unpaid" {
+		httpx.Error(w, http.StatusConflict, "this bill is already "+status)
+		return
+	}
+	tableID, ostatus, err := lockOrder(r, tx, oid)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	if ostatus != "billed" && ostatus != "open" {
+		httpx.Error(w, http.StatusConflict, "this order is closed")
+		return
+	}
+
+	// money is only ever settled against the CURRENT order, with the bill's own tax snapshot
+	res, err := calcOrder(r.Context(), tx, oid, ts, dtype, dvalue)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	if in.ExpectedTotal != 0 && in.ExpectedTotal != res.GrandTotal {
+		httpx.Error(w, http.StatusConflict, "the order changed. Please open the bill again to see the new total")
+		return
+	}
+	if sum != res.GrandTotal {
+		httpx.Error(w, http.StatusBadRequest, fmt.Sprintf("payments add up to %.2f but the bill is %.2f", float64(sum)/100, float64(res.GrandTotal)/100))
+		return
+	}
+
+	var shiftID string
+	if err := tx.QueryRow(r.Context(), `SELECT id::text FROM shifts WHERE outlet_id::text=$1 AND opened_by::text=$2 AND closed_at IS NULL`, outlet, c.Subject).Scan(&shiftID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			httpx.Error(w, http.StatusConflict, "open your cash shift first")
+			return
+		}
+		httpx.Fail(w, err)
+		return
+	}
+
+	for _, p := range in.Payments {
+		if _, err := tx.Exec(r.Context(), `INSERT INTO payments (bill_id, outlet_id, method, amount, reference, received_by, shift_id)
+			VALUES ($1::uuid,$2::uuid,$3,$4,NULLIF($5,''),$6::uuid,$7::uuid)`, bid, outlet, p.Method, p.Amount, strings.TrimSpace(p.Reference), c.Subject, shiftID); err != nil {
+			httpx.Fail(w, err)
+			return
+		}
+	}
+	if _, err := tx.Exec(r.Context(), `
+		UPDATE bills SET status='paid', paid_at=now(), subtotal=$2, discount_amount=$3, service_charge=$4, taxable_value=$5,
+		       cgst=$6, sgst=$7, non_gst_amount=$8, round_off=$9, grand_total=$10 WHERE id::text=$1`,
+		bid, res.Subtotal, res.DiscountAmount, res.ServiceCharge, res.TaxableValue, res.CGST, res.SGST, res.NonGSTAmount, res.RoundOff, res.GrandTotal); err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	if _, err := tx.Exec(r.Context(), `UPDATE orders SET status='paid', closed_at=now() WHERE id::text=$1`, oid); err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	if _, err := tx.Exec(r.Context(), `UPDATE kots SET status='served', served_at=now() WHERE order_id::text=$1 AND status IN ('new','preparing','ready')`, oid); err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	if err := freeTableIfIdle(r, tx, tableID); err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	// the QR session ends with the payment: an old QR photo becomes useless
+	if tableID != nil {
+		_, _ = tx.Exec(r.Context(), `UPDATE device_sessions SET status='revoked' WHERE session_id IN (SELECT id FROM table_sessions WHERE table_id::text=$1 AND status IN ('pending','active'))`, *tableID)
+		_, _ = tx.Exec(r.Context(), `UPDATE table_sessions SET status='closed', closed_at=now() WHERE table_id::text=$1 AND status IN ('pending','active')`, *tableID)
+	}
+	// other modules (stock deduction ...). A failing hook must never block taking money, so each one runs in a savepoint.
+	for _, hook := range hooks.AfterPaid {
+		sp, err := tx.Begin(r.Context())
+		if err != nil {
+			httpx.Fail(w, err)
+			return
+		}
+		if err := hook(r.Context(), sp, oid); err != nil {
+			log.Printf("after-paid hook failed for order %s: %v", oid, err)
+			_ = sp.Rollback(r.Context())
+			continue
+		}
+		if err := sp.Commit(r.Context()); err != nil {
+			httpx.Fail(w, err)
+			return
+		}
+	}
+	audit(r.Context(), tx, c.BrandID, outlet, c.Subject, "bill.paid", "bill", bid, map[string]any{"total": res.GrandTotal, "parts": len(in.Payments)})
+	if err := tx.Commit(r.Context()); err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	h.N.Event(outlet, nil, "table.updated", map[string]any{"order_id": oid})
+	h.N.Event(outlet, nil, "kot.updated", map[string]any{"order_id": oid})
+	bd, err := billDetail(r.Context(), h.DB, outlet, bid)
+	if err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, bd)
+}
+
+// ======================= cash shifts =======================
+
+type shiftView struct {
+	ID           string     `json:"id"`
+	OpenedAt     time.Time  `json:"opened_at"`
+	ClosedAt     *time.Time `json:"closed_at,omitempty"`
+	OpeningCash  int64      `json:"opening_cash"`
+	CashSales    int64      `json:"cash_sales"`
+	UPISales     int64      `json:"upi_sales"`
+	CardSales    int64      `json:"card_sales"`
+	OtherSales   int64      `json:"other_sales"`
+	Bills        int        `json:"bills"`
+	ExpectedCash int64      `json:"expected_cash"`
+	ClosingCash  *int64     `json:"closing_cash,omitempty"`
+	Difference   *int64     `json:"difference,omitempty"`
+}
+
+func loadShift(ctx context.Context, d dbq, shiftID string) (*shiftView, error) {
+	s := &shiftView{}
+	err := d.QueryRow(ctx, `
+		SELECT s.id::text, s.opened_at, s.closed_at, s.opening_cash, s.closing_cash,
+		  COALESCE(sum(p.amount) FILTER (WHERE p.method='cash'),0), COALESCE(sum(p.amount) FILTER (WHERE p.method='upi'),0),
+		  COALESCE(sum(p.amount) FILTER (WHERE p.method='card'),0), COALESCE(sum(p.amount) FILTER (WHERE p.method='other'),0),
+		  count(DISTINCT p.bill_id)
+		FROM shifts s LEFT JOIN payments p ON p.shift_id=s.id WHERE s.id::text=$1 GROUP BY s.id`, shiftID).
+		Scan(&s.ID, &s.OpenedAt, &s.ClosedAt, &s.OpeningCash, &s.ClosingCash, &s.CashSales, &s.UPISales, &s.CardSales, &s.OtherSales, &s.Bills)
+	if err != nil {
+		return nil, err
+	}
+	s.ExpectedCash = s.OpeningCash + s.CashSales
+	if s.ClosingCash != nil {
+		diff := *s.ClosingCash - s.ExpectedCash
+		s.Difference = &diff
+	}
+	return s, nil
+}
+
+// CurrentShift returns my open shift (or {"shift": null}).
+func (h *Handler) CurrentShift(w http.ResponseWriter, r *http.Request) {
+	var id string
+	err := h.DB.QueryRow(r.Context(), `SELECT id::text FROM shifts WHERE outlet_id::text=$1 AND opened_by::text=$2 AND closed_at IS NULL`,
+		outletOf(r), claims(r).Subject).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		httpx.JSON(w, http.StatusOK, map[string]any{"shift": nil})
+		return
+	} else if err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	s, err := loadShift(r.Context(), h.DB, id)
+	if err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"shift": s})
+}
+
+func (h *Handler) OpenShift(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		OpeningCash int64 `json:"opening_cash"`
+	}
+	if !httpx.Decode(w, r, &in) {
+		return
+	}
+	if in.OpeningCash < 0 || in.OpeningCash > 100_000_000 {
+		httpx.Error(w, http.StatusBadRequest, "opening cash must be zero or more")
+		return
+	}
+	var id string
+	err := h.DB.QueryRow(r.Context(), `INSERT INTO shifts (outlet_id, opened_by, opening_cash) VALUES ($1::uuid,$2::uuid,$3) RETURNING id::text`,
+		outletOf(r), claims(r).Subject, in.OpeningCash).Scan(&id)
+	if err != nil {
+		var pe interface{ SQLState() string }
+		if errors.As(err, &pe) && pe.SQLState() == "23505" {
+			httpx.Error(w, http.StatusConflict, "you already have an open shift")
+			return
+		}
+		httpx.Fail(w, err)
+		return
+	}
+	s, err := loadShift(r.Context(), h.DB, id)
+	if err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusCreated, map[string]any{"shift": s})
+}
+
+func (h *Handler) CloseShift(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ClosingCash int64 `json:"closing_cash"`
+	}
+	if !httpx.Decode(w, r, &in) {
+		return
+	}
+	if in.ClosingCash < 0 || in.ClosingCash > 1_000_000_000 {
+		httpx.Error(w, http.StatusBadRequest, "enter the counted cash")
+		return
+	}
+	var id string
+	err := h.DB.QueryRow(r.Context(), `SELECT id::text FROM shifts WHERE outlet_id::text=$1 AND opened_by::text=$2 AND closed_at IS NULL`,
+		outletOf(r), claims(r).Subject).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		httpx.Error(w, http.StatusConflict, "you have no open shift")
+		return
+	} else if err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	s, err := loadShift(r.Context(), h.DB, id)
+	if err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	if _, err := h.DB.Exec(r.Context(), `UPDATE shifts SET closed_by=$2::uuid, closing_cash=$3, expected_cash=$4, closed_at=now() WHERE id::text=$1`,
+		id, claims(r).Subject, in.ClosingCash, s.ExpectedCash); err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	s, err = loadShift(r.Context(), h.DB, id)
+	if err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	c := claims(r)
+	audit(r.Context(), h.DB, c.BrandID, outletOf(r), c.Subject, "shift.close", "shift", id, map[string]any{"expected": s.ExpectedCash, "counted": in.ClosingCash})
+	httpx.JSON(w, http.StatusOK, map[string]any{"shift": s})
+}

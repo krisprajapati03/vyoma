@@ -1,0 +1,19 @@
+{
+  "name": "online-pos",
+  "private": true,
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:pos": "npm run dev -w apps/pos",
+    "dev:admin": "npm run dev -w apps/admin",
+    "dev:crm": "npm run dev -w apps/crm",
+    "dev:qr": "npm run dev -w apps/qr",
+    "build": "npm run build --workspaces --if-present"
+  },
+  "type": "module",
+  "dependencies": {
+    "@neon/config": "^1.14.0",
+    "@neon/env": "^2.1.3"
+  }
+}

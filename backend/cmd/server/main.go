@@ -1,0 +1,133 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/crew/online-pos/backend/internal/auth"
+	"github.com/crew/online-pos/backend/internal/config"
+	"github.com/crew/online-pos/backend/internal/db"
+	"github.com/crew/online-pos/backend/internal/httpx"
+	"github.com/crew/online-pos/backend/internal/notify"
+	"github.com/crew/online-pos/backend/internal/orders"
+	"github.com/crew/online-pos/backend/internal/realtime"
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+	"github.com/go-chi/cors"
+	"github.com/joho/godotenv"
+)
+
+func main() {
+	_ = godotenv.Load() // optional .env file for local development
+
+	cfg, err := config.Load()
+	if err != nil {
+		log.Fatalf("config: %v", err)
+	}
+
+	if err := db.Migrate("migrations", cfg.MigrateURL); err != nil {
+		log.Fatalf("migrate: %v", err)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	pool, err := db.Connect(ctx, cfg.DatabaseURL)
+	if err != nil {
+		log.Fatalf("database: %v", err)
+	}
+	defer pool.Close()
+
+	tokens := auth.NewTokens(cfg.JWTSecret, cfg.AccessTTL)
+	authH := auth.NewHandler(pool, tokens, cfg.RefreshTTL)
+	guard := auth.NewGuard(pool, tokens)
+	hub := realtime.NewHub()
+	notifier := notify.New(pool, hub)
+	d := &Deps{DB: pool, Cfg: cfg, Tokens: tokens, Guard: guard, Auth: authH, Hub: hub, Notifier: notifier, Orders: orders.New(pool, notifier)}
+
+	r := chi.NewRouter()
+	r.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer)
+	r.Use(cors.Handler(cors.Options{
+		AllowedOrigins:   cfg.CORSOrigins,
+		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
+		AllowedHeaders:   []string{"Authorization", "Content-Type"},
+		AllowCredentials: true,
+		MaxAge:           300,
+	}))
+
+	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
+		if err := pool.Ping(r.Context()); err != nil {
+			httpx.Error(w, http.StatusServiceUnavailable, "database down")
+			return
+		}
+		httpx.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+
+	r.Route("/api", func(r chi.Router) {
+		// live events stream: long-lived, so it sits OUTSIDE the request timeout (it is guarded by a one-time ticket)
+		r.Get("/stream", hub.Stream)
+
+		r.Group(func(r chi.Router) {
+			r.Use(middleware.Timeout(30 * time.Second))
+			// ---- POS staff auth
+			r.Post("/auth/login", authH.Login)
+			r.Post("/auth/pin-login", authH.PinLogin)
+			r.Post("/auth/refresh", authH.Refresh)
+			r.Post("/auth/logout", authH.Logout)
+
+			// ---- CRM staff auth
+			r.Post("/crm/auth/login", authH.CRMLogin)
+
+			// ---- public (customer QR menu)
+			registerPublic(r, d)
+
+			// ---- restaurant staff: every request re-checks the user and permissions in the database
+			r.Group(func(r chi.Router) {
+				r.Use(guard.RequireUser())
+				registerBrandRoutes(r, d)
+
+				r.Group(func(r chi.Router) {
+					r.Use(auth.Outlet())
+					registerOutletRoutes(r, d)
+					registerOrders(r, d)
+					registerInventory(r, d)
+					registerHR(r, d)
+					registerReports(r, d)
+				})
+			})
+
+			// ---- CRM staff (your company)
+			r.Group(func(r chi.Router) {
+				r.Use(tokens.Require(auth.KindCRM))
+				r.Get("/crm/me", func(w http.ResponseWriter, r *http.Request) {
+					c := auth.FromContext(r.Context())
+					httpx.JSON(w, http.StatusOK, map[string]any{"id": c.Subject, "role": c.Role})
+				})
+				registerCRM(r, d)
+			})
+		})
+	})
+
+	srv := &http.Server{
+		Addr:              cfg.HTTPAddr,
+		Handler:           r,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	go func() {
+		log.Printf("API listening on %s (%s)", cfg.HTTPAddr, cfg.Env)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("server: %v", err)
+		}
+	}()
+
+	<-ctx.Done()
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(shutdownCtx)
+}

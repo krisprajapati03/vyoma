@@ -1,0 +1,19 @@
+package main
+
+import (
+	"github.com/crew/online-pos/backend/internal/qr"
+	"github.com/go-chi/chi/v5"
+)
+
+// registerPublic: unauthenticated routes (the customer's QR menu). The qr package defends itself
+// (random table tokens, staff-approved sessions, device cookies, rate limits).
+func registerPublic(r chi.Router, d *Deps) {
+	q := qr.New(d.DB, d.Orders, d.Notifier)
+	r.Route("/qr", func(r chi.Router) {
+		r.Get("/t/{token}", q.Info)
+		r.Post("/t/{token}/join", q.Join)
+		r.Get("/session", q.State)
+		r.Post("/order", q.PlaceOrder)
+		r.Post("/request-bill", q.RequestBill)
+	})
+}

@@ -1,0 +1,554 @@
+<script setup>
+/**
+ * Taking orders, shared by the POS (cashier) and Waiter panels.
+ * STEP 1: choose a table (or Takeaway / Delivery).  STEP 2: only then the menu and the order appear.
+ * The menu is not even requested from the server until a table is chosen.
+ */
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { api } from '@shared/api/client'
+import { useAuth } from '@/stores/auth'
+import { useCart } from '@/stores/cart'
+import { onLive } from '@/stores/live'
+import { useToast } from '@shared/stores/toast'
+import { formatINR } from '@shared/api/money'
+import { formatWeight, lineQty } from '@shared/api/weight'
+import Modal from '@shared/ui/Modal.vue'
+import PayModal from './PayModal.vue'
+import CancelSlip80mm from '@shared/ui/CancelSlip80mm.vue'
+
+const props = defineProps({ mode: { type: String, default: 'pos' } }) // 'pos' | 'waiter'
+
+const auth = useAuth()
+const cart = useCart()
+const toast = useToast()
+
+const setup = ref(null)
+const areas = ref([])
+const tables = ref([])
+const active = ref([])          // running orders of the outlet
+const menu = ref(null)
+const running = ref(null)       // the order already sent for the chosen table
+const loading = ref(true)
+const tab = ref('tables')       // tables | takeaway | delivery
+const areaFilter = ref('all')
+const category = ref('all')
+const search = ref('')
+const cartOpen = ref(false)
+const busy = ref(false)
+const showPay = ref(false)
+const payOrder = ref(null)      // the order being paid (kept even after it is paid, so the receipt stays on screen)
+const picker = ref(null)        // 'move' | 'merge'
+const now = ref(Date.now())
+
+const canBill = computed(() => props.mode === 'pos' && auth.can('bill.generate'))
+const c = computed(() => cart.cart)
+const isTable = computed(() => !!c.value?.tableId)
+
+// ---------------------------------------------------------------- loading
+async function loadFloor() {
+  try {
+    ;[tables.value, active.value] = await Promise.all([api('/tables'), api('/orders/active')])
+    if (c.value) await loadRunning()
+  } catch { /* keep what we have; the next event refreshes it */ }
+}
+async function loadRunning() {
+  const k = c.value
+  if (!k) return
+  try {
+    if (k.tableId) running.value = (await api(`/tables/${k.tableId}/order`)).order
+    else if (k.orderId) running.value = await api(`/orders/${k.orderId}`)
+    else running.value = null
+    if (running.value && ['paid', 'cancelled'].includes(running.value.status)) running.value = null
+  } catch { running.value = null }
+}
+
+const offs = []
+let tick
+let debounce
+onMounted(async () => {
+  try {
+    setup.value = await api('/setup/status')
+    if (setup.value.ready_for_orders) {
+      areas.value = await api('/areas')
+      await loadFloor()
+    }
+  } catch (e) { toast.error(e.message) } finally { loading.value = false }
+  const reload = () => { clearTimeout(debounce); debounce = setTimeout(loadFloor, 250) }
+  for (const t of ['table.updated', 'kot.updated', 'resync']) offs.push(onLive(t, reload))
+  tick = setInterval(() => { now.value = Date.now() }, 30000)
+})
+onBeforeUnmount(() => { offs.forEach((f) => f()); clearInterval(tick); clearTimeout(debounce) })
+
+// ---------------------------------------------------------------- step 1
+const activeByTable = computed(() => Object.fromEntries(active.value.filter((a) => a.table_id).map((a) => [a.table_id, a])))
+const visibleTables = computed(() => tables.value.filter((t) => areaFilter.value === 'all' || t.area_id === areaFilter.value))
+const takeaways = computed(() => active.value.filter((a) => a.order_type === (tab.value === 'takeaway' ? 'takeaway' : 'delivery')))
+const mins = (iso) => Math.max(0, Math.round((now.value - new Date(iso).getTime()) / 60000))
+
+async function pickTable(t) {
+  cart.select({ type: 'dine_in', tableId: t.id, label: `Table ${t.name}` })
+  await enter()
+}
+async function pickOrder(a) {
+  cart.select({ type: a.order_type, orderId: a.order_id, label: a.label })
+  await enter()
+}
+async function newNonTable(type) {
+  cart.select({ type, label: type === 'takeaway' ? 'New takeaway' : 'New delivery' })
+  await enter()
+}
+async function enter() {
+  category.value = 'all'; search.value = ''; cartOpen.value = false; running.value = null
+  if (!menu.value) {
+    try { menu.value = await api('/menu') } catch (e) { toast.error(e.message) }
+  }
+  await loadRunning()
+}
+function back() { cart.leave(); running.value = null; loadFloor() }
+
+// ---------------------------------------------------------------- step 2
+const items = computed(() => {
+  if (!menu.value) return []
+  const q = search.value.trim().toLowerCase()
+  return menu.value.items.filter((i) => (category.value === 'all' || i.category_id === category.value) && (!q || i.name.toLowerCase().includes(q)))
+})
+const qtyOf = (id) => c.value?.lines.filter((l) => l.itemId === id).reduce((n, l) => n + l.qty, 0) || 0
+const statusText = { new: 'Sent', preparing: 'Cooking', ready: 'Ready', served: 'Served', pending_approval: 'Waiting for approval', cancelled: 'Cancelled' }
+const noteOpen = ref(null)
+
+// items sold by weight: the cashier gives a weight (100 g, 250 g ...) or an amount (Rs 100 worth)
+const weigh = ref(null)
+function pickItem(i) {
+  if (i.sold_by === 'weight') weigh.value = { item: i, mode: 'weight', grams: '250', amount: '' }
+  else cart.add(i)
+}
+const weighGrams = computed(() => {
+  const w = weigh.value
+  if (!w) return 0
+  return w.mode === 'weight' ? Math.round(Number(w.grams) || 0) : Math.round(((Number(w.amount) || 0) * 100 * 1000) / w.item.price)
+})
+const weighAmount = computed(() => {
+  const w = weigh.value
+  if (!w) return 0
+  return w.mode === 'weight' ? Math.round((w.item.price * (Number(w.grams) || 0)) / 1000) : Math.round((Number(w.amount) || 0) * 100)
+})
+const weighOk = computed(() => weighGrams.value >= 10 && weighGrams.value <= 50000 && weighAmount.value >= 500)
+function confirmWeigh() {
+  const w = weigh.value
+  cart.addWeighed(w.item, w.mode === 'weight' ? { weightG: Math.round(Number(w.grams)) } : { amount: Math.round(Number(w.amount) * 100) })
+  weigh.value = null
+}
+const weighLabel = (l) => (l.weightG ? formatWeight(l.weightG) : `₹${l.amountReq / 100} ≈ ${formatWeight(Math.round((l.amountReq * 1000) / l.ratePerKg))}`)
+
+async function sendKot() {
+  const k = c.value
+  if (!k || !k.lines.length) return
+  busy.value = true
+  try {
+    const body = { items: k.lines.map((l) => ({ item_id: l.itemId, qty: l.qty, note: l.note, ...(l.weightG ? { weight_g: l.weightG } : {}), ...(l.amountReq ? { amount: l.amountReq } : {}) })) }
+    if (k.tableId) body.table_id = k.tableId
+    else { body.order_type = k.type; if (k.orderId) body.order_id = k.orderId }
+    const ov = await api('/orders/send', { method: 'POST', body })
+    const wasNew = !k.tableId && !k.orderId
+    cart.sent()
+    if (wasNew) cart.select({ type: ov.order_type, orderId: ov.id, label: ov.label })
+    running.value = ov
+    cartOpen.value = false
+    toast.ok('Sent to the kitchen')
+    loadFloor()
+  } catch (e) { toast.error(e.message) } finally { busy.value = false }
+}
+
+async function serve(kot) {
+  try { await api(`/kots/${kot.id}/status`, { method: 'PUT', body: { status: 'served' } }); await loadRunning() }
+  catch (e) { toast.error(e.message) }
+}
+async function requestBill() {
+  try { await api(`/orders/${running.value.id}/request-bill`, { method: 'POST' }); toast.ok('Cashier has been told'); loadFloor() }
+  catch (e) { toast.error(e.message) }
+}
+
+// move / merge
+const freeTables = computed(() => tables.value.filter((t) => t.status === 'free' && t.id !== c.value?.tableId))
+const otherRunning = computed(() => active.value.filter((a) => a.table_id && a.order_id !== running.value?.id))
+async function doMove(t) {
+  try {
+    const ov = await api(`/orders/${running.value.id}/move`, { method: 'POST', body: { table_id: t.id } })
+    picker.value = null
+    cart.leave()
+    cart.select({ type: 'dine_in', tableId: t.id, label: `Table ${t.name}` })
+    running.value = ov
+    toast.ok(`Moved to table ${t.name}`)
+    loadFloor()
+  } catch (e) { toast.error(e.message) }
+}
+async function doMerge(a) {
+  try {
+    running.value = await api(`/orders/${running.value.id}/merge`, { method: 'POST', body: { from_order_id: a.order_id } })
+    picker.value = null
+    toast.ok('Tables merged')
+    loadFloor()
+  } catch (e) { toast.error(e.message) }
+}
+
+function paid() { showPay.value = false; running.value = null; cart.leave(); loadFloor() }
+
+// ---------------------------------------------------------------- cancel a KOT / the whole order
+// Cashier (order.cancel): any KOT that is not served yet, or the whole unpaid order.
+// Waiter: only a KOT the kitchen has not started. The server decides; the buttons only follow the same rule.
+const canCancelAny = computed(() => auth.can('order.cancel'))
+const canCancelKot = (k) => ['new', 'preparing', 'ready'].includes(k.status) && (canCancelAny.value || k.status === 'new')
+const cancelAsk = ref(null)     // { kind: 'kot'|'order', kot?, reason }
+const slip = ref(null)          // the cancel slip to print
+const slipEndsOrder = ref(false)
+const reasons = ['Customer changed mind', 'Wrong item punched', 'Wrong table', 'Item not available', 'Customer left']
+
+function askCancel(kind, kot) { cancelAsk.value = { kind, kot, reason: '' } }
+async function doCancel() {
+  const a = cancelAsk.value
+  busy.value = true
+  try {
+    const url = a.kind === 'kot' ? `/kots/${a.kot.id}/cancel` : `/orders/${running.value.id}/cancel`
+    const ov = await api(url, { method: 'POST', body: { reason: a.reason.trim() } })
+    cancelAsk.value = null
+    slip.value = ov.cancel_slip
+    slipEndsOrder.value = ov.status === 'cancelled'
+    running.value = slipEndsOrder.value ? null : ov
+    toast.ok(a.kind === 'kot' ? 'KOT cancelled, the kitchen is told' : 'Order cancelled, the kitchen is told')
+    loadFloor()
+  } catch (e) { toast.error(e.message) } finally { busy.value = false }
+}
+function slipClosed() {
+  slip.value = null
+  if (slipEndsOrder.value) { cart.leave(); running.value = null; loadFloor() } // nothing left on this table: back to the table list
+}
+</script>
+
+<template>
+  <div class="oa">
+    <p v-if="loading" class="empty">Loading...</p>
+
+    <!-- setup not finished: nobody can take orders yet -->
+    <div v-else-if="!setup?.ready_for_orders" class="wrap">
+      <div class="card pad stack blocked">
+        <h2>Restaurant setup is not finished</h2>
+        <p class="muted">Orders cannot be taken yet. Ask the owner or manager to add the menu and tables in the Admin app.</p>
+        <ul class="need">
+          <li :class="{ done: setup?.categories > 0 }">Menu categories</li>
+          <li :class="{ done: setup?.items > 0 }">Menu items</li>
+          <li :class="{ done: setup?.tables > 0 }">Tables</li>
+        </ul>
+        <button class="btn btn-outline" @click="$router.go(0)">Check again</button>
+      </div>
+    </div>
+
+    <!-- ============ STEP 1: choose table ============ -->
+    <div v-else-if="!c" class="wrap">
+      <div class="head">
+        <h1>Select a table</h1>
+        <span class="muted">Pick where this order is for, then add items.</span>
+      </div>
+
+      <div class="seg">
+        <button :class="{ on: tab === 'tables' }" @click="tab = 'tables'">Tables</button>
+        <button :class="{ on: tab === 'takeaway' }" @click="tab = 'takeaway'">Takeaway</button>
+        <button :class="{ on: tab === 'delivery' }" @click="tab = 'delivery'">Delivery</button>
+      </div>
+
+      <template v-if="tab === 'tables'">
+        <div v-if="areas.length" class="chips">
+          <button class="chip" :class="{ on: areaFilter === 'all' }" @click="areaFilter = 'all'">All</button>
+          <button v-for="a in areas" :key="a.id" class="chip" :class="{ on: areaFilter === a.id }" @click="areaFilter = a.id">{{ a.name }}</button>
+        </div>
+        <div class="tgrid">
+          <button v-for="t in visibleTables" :key="t.id" class="tbtn card" :class="t.status" @click="pickTable(t)">
+            <span class="tname">{{ t.name }}</span>
+            <span class="small muted">{{ t.seats }} seats</span>
+            <template v-if="activeByTable[t.id]">
+              <span class="bold">{{ formatINR(activeByTable[t.id].amount) }}</span>
+              <span class="small muted">{{ activeByTable[t.id].items }} items · {{ mins(activeByTable[t.id].created_at) }} min</span>
+              <span v-if="activeByTable[t.id].ready_kots" class="flag">READY TO SERVE</span>
+              <span v-else-if="activeByTable[t.id].pending_qr" class="flag">QR ORDER WAITING</span>
+              <span v-else-if="t.status === 'bill_requested'" class="flag">BILL</span>
+            </template>
+            <span v-else class="badge" :class="{ solid: t.status !== 'free' }">{{ t.status === 'free' ? 'Free' : t.status.replace('_', ' ') }}</span>
+            <span v-if="cart.pendingKeys.includes('table:' + t.id)" class="pending">items in cart</span>
+          </button>
+          <p v-if="!visibleTables.length" class="muted">No tables in this area.</p>
+        </div>
+      </template>
+
+      <template v-else>
+        <button class="btn btn-lg" @click="newNonTable(tab)">+ New {{ tab }} order</button>
+        <div class="stack">
+          <button v-for="a in takeaways" :key="a.order_id" class="card row-card" @click="pickOrder(a)">
+            <span class="bold grow">{{ a.label }}</span>
+            <span class="small muted">{{ a.items }} items · {{ mins(a.created_at) }} min</span>
+            <span class="bold">{{ formatINR(a.amount) }}</span>
+            <span v-if="a.ready_kots" class="flag">READY</span>
+          </button>
+          <p v-if="!takeaways.length" class="muted">No running {{ tab }} orders.</p>
+        </div>
+      </template>
+    </div>
+
+    <!-- ============ STEP 2: menu + order ============ -->
+    <div v-else class="order">
+      <section class="menu">
+        <div class="row bar">
+          <button class="btn btn-outline btn-sm" @click="back">← Back</button>
+          <strong class="where">{{ c.label }}</strong>
+          <input class="input" v-model="search" placeholder="Search item..." />
+        </div>
+
+        <p v-if="!menu" class="empty">Loading menu...</p>
+        <template v-else>
+          <div class="chips">
+            <button class="chip" :class="{ on: category === 'all' }" @click="category = 'all'">All</button>
+            <button v-for="k in menu.categories" :key="k.id" class="chip" :class="{ on: category === k.id }" @click="category = k.id">{{ k.name }}</button>
+          </div>
+          <div class="igrid">
+            <button v-for="i in items" :key="i.id" class="item card" :disabled="!i.available" @click="pickItem(i)">
+              <span class="dot" :class="i.food_type" />
+              <span class="name">{{ i.name }}</span>
+              <span class="price">{{ i.available ? formatINR(i.price) + (i.sold_by === 'weight' ? ' / kg' : '') : 'Sold out' }}</span>
+              <span v-if="qtyOf(i.id)" class="qbadge">{{ qtyOf(i.id) }}</span>
+            </button>
+            <p v-if="!items.length" class="muted">No items found.</p>
+          </div>
+        </template>
+      </section>
+
+      <button class="cartbar" @click="cartOpen = true">
+        <span>{{ cart.count }} new</span>
+        <span class="bold">{{ running ? formatINR(running.subtotal) + ' sent' : 'Nothing sent yet' }}</span>
+        <span>Order ▲</span>
+      </button>
+
+      <aside class="cart card" :class="{ open: cartOpen }">
+        <div class="row chead">
+          <h2 class="grow">{{ c.label }}</h2>
+          <button v-if="isTable && running && mode === 'waiter'" class="btn btn-ghost btn-sm" @click="picker = 'move'">Move</button>
+          <button v-if="isTable && running" class="btn btn-ghost btn-sm" :disabled="!otherRunning.length" @click="picker = 'merge'">Merge</button>
+          <button class="btn btn-ghost btn-sm closecart" @click="cartOpen = false">✕</button>
+        </div>
+
+        <div class="lines">
+          <!-- already sent to the kitchen -->
+          <template v-if="running">
+            <div v-for="k in running.kots.filter((x) => x.status !== 'cancelled')" :key="k.id" class="kot">
+              <div class="row">
+                <strong class="grow">KOT #{{ k.no }}</strong>
+                <span class="badge" :class="{ solid: k.status === 'ready' }">{{ statusText[k.status] || k.status }}</span>
+                <button v-if="k.status === 'ready'" class="btn btn-sm" @click="serve(k)">Mark served</button>
+                <button v-if="canCancelKot(k)" class="btn btn-outline btn-sm" @click="askCancel('kot', k)">Cancel KOT</button>
+              </div>
+              <div v-for="it in k.items" :key="it.id" class="small" :class="{ void: it.status === 'void' }">
+                {{ lineQty(it) }} {{ it.name }}<span v-if="it.note" class="muted"> ({{ it.note }})</span>
+                <span v-if="it.status === 'void'"> — removed</span>
+              </div>
+            </div>
+          </template>
+
+          <!-- new, not sent yet -->
+          <div v-if="!cart.isEmpty" class="newhead bold small">NEW ITEMS (not sent yet)</div>
+          <p v-if="cart.isEmpty && !running" class="muted empty">Tap an item to add it.</p>
+          <div v-for="(l, i) in c.lines" :key="i" class="line">
+            <div class="info">
+              <div class="ln">{{ l.name }}<span v-if="l.ratePerKg" class="muted"> · {{ weighLabel(l) }}</span></div>
+              <button class="link small muted" @click="noteOpen = noteOpen === i ? null : i">{{ l.note || '+ note' }}</button>
+              <input v-if="noteOpen === i" class="input note" :value="l.note" maxlength="120" placeholder="e.g. less spicy" @input="cart.setNote(i, $event.target.value)" />
+            </div>
+            <div v-if="l.ratePerKg" class="qty"><button class="btn btn-secondary q" aria-label="Remove" @click="cart.remove(i)">✕</button></div>
+            <div v-else class="qty">
+              <button class="btn btn-secondary q" @click="cart.dec(i)">−</button>
+              <span class="qn">{{ l.qty }}</span>
+              <button class="btn btn-secondary q" @click="cart.inc(i)">+</button>
+            </div>
+            <div class="amt">{{ formatINR(l.price * l.qty) }}</div>
+          </div>
+        </div>
+
+        <div class="totals">
+          <div v-if="running" class="tr"><span>Sent so far</span><span>{{ formatINR(running.subtotal) }}</span></div>
+          <div v-if="!cart.isEmpty" class="tr"><span>New items</span><span>{{ formatINR(cart.guide) }}</span></div>
+          <p class="hint">Tax and discount are added on the bill.</p>
+        </div>
+
+        <div class="actions">
+          <button class="btn btn-outline" :disabled="cart.isEmpty" @click="cart.clear()">Clear</button>
+          <button class="btn" :disabled="cart.isEmpty || busy" @click="sendKot">Send KOT</button>
+        </div>
+        <div v-if="running" class="actions two">
+          <button v-if="mode === 'waiter'" class="btn btn-secondary" :disabled="running.bill_requested" @click="requestBill">
+            {{ running.bill_requested ? 'Bill requested' : 'Request bill' }}
+          </button>
+          <button v-if="canBill" class="btn btn-secondary" :disabled="!cart.isEmpty" :title="cart.isEmpty ? '' : 'Send the new items first'" @click="payOrder = running.id; showPay = true">Bill &amp; pay</button>
+        </div>
+        <p v-if="canBill && running && !cart.isEmpty" class="hint">Send the new items to the kitchen before billing.</p>
+        <button v-if="running && canCancelAny" class="btn btn-outline" @click="askCancel('order')">Cancel whole order</button>
+      </aside>
+    </div>
+
+    <PayModal v-if="showPay && payOrder" :order-id="payOrder" @close="showPay = false; loadFloor()" @settled="loadFloor()" @paid="paid" />
+
+    <Modal v-if="cancelAsk" :title="cancelAsk.kind === 'kot' ? `Cancel KOT #${cancelAsk.kot.no}?` : `Cancel the whole order of ${c.label}?`" @close="cancelAsk = null">
+      <div class="stack">
+        <p class="muted">
+          {{ cancelAsk.kind === 'kot' ? 'Only this KOT is cancelled, the other KOTs stay.' : 'Every KOT of this order is cancelled and the table becomes free.' }}
+          The kitchen is told and a cancel slip is printed. This cannot be undone.
+        </p>
+        <div class="pick"><button v-for="r in reasons" :key="r" class="btn btn-outline btn-sm" :class="{ on: cancelAsk.reason === r }" @click="cancelAsk.reason = r">{{ r }}</button></div>
+        <label class="field"><span class="label">Reason (required)</span>
+          <input class="input" v-model="cancelAsk.reason" maxlength="200" placeholder="Why is it cancelled?" />
+        </label>
+      </div>
+      <template #footer>
+        <button class="btn btn-outline" @click="cancelAsk = null">Keep it</button>
+        <button class="btn" :disabled="busy || cancelAsk.reason.trim().length < 3" @click="doCancel">Cancel &amp; print</button>
+      </template>
+    </Modal>
+    <CancelSlip80mm v-if="slip" :slip="slip" @close="slipClosed" />
+
+    <Modal v-if="weigh" :title="weigh.item.name" @close="weigh = null">
+      <div class="stack">
+        <p class="muted">{{ formatINR(weigh.item.price) }} per 1 Kg</p>
+        <div class="seg two">
+          <button :class="{ on: weigh.mode === 'weight' }" @click="weigh.mode = 'weight'">By weight</button>
+          <button :class="{ on: weigh.mode === 'amount' }" @click="weigh.mode = 'amount'">By amount (₹)</button>
+        </div>
+        <template v-if="weigh.mode === 'weight'">
+          <div class="pick">
+            <button v-for="g in [100, 250, 500, 1000]" :key="g" class="btn btn-outline" :class="{ on: Number(weigh.grams) === g }" @click="weigh.grams = String(g)">{{ formatWeight(g) }}</button>
+          </div>
+          <label class="field"><span class="label">Or type the grams</span>
+            <input class="input" type="number" min="10" max="50000" inputmode="numeric" v-model="weigh.grams" />
+          </label>
+        </template>
+        <label v-else class="field"><span class="label">Customer wants this much (₹)</span>
+          <input class="input" type="number" min="5" step="1" inputmode="decimal" v-model="weigh.amount" autofocus />
+        </label>
+        <div class="card pad weighsum">
+          <template v-if="weighOk">
+            <b>{{ weigh.mode === 'weight' ? formatWeight(weighGrams) + ' = ' + formatINR(weighAmount) : formatINR(weighAmount) + ' ≈ ' + formatWeight(weighGrams) }}</b>
+          </template>
+          <span v-else class="muted">{{ weigh.mode === 'weight' ? 'Enter 10 g to 50 kg' : 'Enter at least ₹5' }}</span>
+        </div>
+      </div>
+      <template #footer>
+        <button class="btn btn-outline" @click="weigh = null">Cancel</button>
+        <button class="btn" :disabled="!weighOk" @click="confirmWeigh">Add to order</button>
+      </template>
+    </Modal>
+
+    <Modal v-if="picker === 'move'" title="Move to which table?" @close="picker = null">
+      <p v-if="!freeTables.length" class="muted">No free table available.</p>
+      <div class="pick"><button v-for="t in freeTables" :key="t.id" class="btn btn-outline" @click="doMove(t)">{{ t.name }}</button></div>
+    </Modal>
+    <Modal v-if="picker === 'merge'" title="Merge with which table?" @close="picker = null">
+      <p class="hint">All items of the chosen table are added to this one, and that table becomes free.</p>
+      <div class="pick"><button v-for="a in otherRunning" :key="a.order_id" class="btn btn-outline" @click="doMerge(a)">{{ a.label }} · {{ formatINR(a.amount) }}</button></div>
+    </Modal>
+  </div>
+</template>
+
+<style scoped>
+.oa { height: 100%; }
+.wrap { padding: 16px; max-width: 1000px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.head { display: flex; flex-direction: column; gap: 2px; }
+.blocked { max-width: 460px; margin: 24px auto; }
+.need { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.need li::before { content: '○  '; }
+.need li.done::before { content: '●  '; }
+.need li.done { color: var(--c-text-muted); }
+
+.seg { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--c-secondary); border-radius: 10px; padding: 3px; gap: 3px; }
+.seg button { border: 0; background: transparent; padding: 10px; border-radius: 8px; font-weight: 600; cursor: pointer; min-height: 40px; color: var(--c-on-secondary); }
+.seg button.on { background: var(--c-active); color: var(--c-on-active); }
+.chips { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; flex-shrink: 0; }
+.chip { padding: 7px 16px; border-radius: 999px; white-space: nowrap; cursor: pointer; font-weight: 600; min-height: 38px; background: var(--c-surface); border: 1px solid var(--c-border-strong); }
+.chip:hover { background: var(--c-hover); }
+.chip.on { background: var(--c-active); color: var(--c-on-active); border-color: var(--c-active); }
+
+/* ---- step 1 ---- */
+.tgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+.tbtn { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 14px; cursor: pointer; text-align: left; min-height: 112px; }
+.tbtn:hover { border-color: var(--c-primary); }
+.tbtn.occupied { background: var(--c-status-busy); }
+.tbtn.bill_requested { background: var(--c-status-bill); color: var(--c-on-status-bill); }
+.tbtn.bill_requested .muted { color: inherit; opacity: .8; }
+.tname { font-size: 20px; font-weight: 800; }
+.flag { margin-top: auto; padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 800; background: var(--c-active); color: var(--c-on-active); border: 1px solid var(--c-surface); }
+.pending { position: absolute; top: 8px; right: 10px; font-size: 11px; font-weight: 700; }
+.row-card { display: flex; align-items: center; gap: 12px; padding: 14px; cursor: pointer; text-align: left; width: 100%; }
+.row-card:hover { border-color: var(--c-primary); }
+
+/* ---- step 2 ---- */
+.order { display: grid; grid-template-columns: 1fr 390px; gap: 14px; padding: 14px; height: 100%; }
+.menu { display: flex; flex-direction: column; gap: 10px; min-height: 0; min-width: 0; }
+.bar { gap: 10px; }
+.bar .input { flex: 1; min-width: 0; }
+.where { white-space: nowrap; }
+.igrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; overflow: auto; align-content: start; padding-bottom: 80px; }
+.item { position: relative; text-align: left; padding: 12px; cursor: pointer; display: flex; flex-direction: column; gap: 6px; min-height: 92px; }
+.item:hover:not(:disabled) { border-color: var(--c-primary); }
+.item:active:not(:disabled) { background: var(--c-hover); }
+.item:disabled { opacity: .5; cursor: not-allowed; }
+.name { font-weight: 600; padding-right: 18px; }
+.price { margin-top: auto; color: var(--c-text-muted); font-weight: 600; }
+.qbadge { position: absolute; bottom: 10px; right: 10px; min-width: 26px; height: 26px; padding: 0 7px; border-radius: 99px; display: grid; place-items: center; font-weight: 800; background: var(--c-active); color: var(--c-on-active); }
+.dot { position: absolute; top: 10px; right: 10px; width: 12px; height: 12px; border: 2px solid var(--c-text); }
+.dot.veg { border-radius: 2px; }
+.dot.non_veg { border-radius: 50%; background: var(--c-text); }
+.dot.egg { border-radius: 2px; background: var(--c-text-muted); }
+.dot.none { display: none; }
+
+.cart { display: flex; flex-direction: column; gap: 10px; padding: 12px; min-height: 0; }
+.closecart { display: none; }
+.lines { flex: 1; overflow: auto; display: flex; flex-direction: column; min-height: 80px; gap: 8px; }
+.lines .empty { margin: auto; }
+.kot { border: 1px solid var(--c-border); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; background: var(--c-surface-alt); }
+.void { text-decoration: line-through; color: var(--c-text-faint); }
+.newhead { margin-top: 4px; letter-spacing: .5px; }
+.line { display: grid; grid-template-columns: 1fr auto 82px; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--c-border); }
+.ln { font-weight: 600; }
+.link { border: 0; background: transparent; cursor: pointer; padding: 0; text-align: left; }
+.note { margin-top: 4px; min-height: 34px; padding: 4px 8px; }
+.qty { display: flex; align-items: center; gap: 8px; }
+.qty .q { min-height: 36px; min-width: 36px; padding: 0; font-size: 18px; }
+.qn { min-width: 20px; text-align: center; font-weight: 700; }
+.amt { text-align: right; font-weight: 600; }
+.totals { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--c-border); padding-top: 8px; }
+.tr { display: flex; justify-content: space-between; }
+.actions { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; }
+.actions.two { grid-template-columns: 1fr; }
+.cartbar { display: none; }
+.pick { display: flex; flex-wrap: wrap; gap: 8px; }
+.pick .btn.on { background: var(--c-active); color: var(--c-on-active); }
+.seg.two { grid-template-columns: 1fr 1fr; }
+.weighsum { text-align: center; font-size: 17px; }
+
+/* ---- phone / small tablet: the order becomes a bottom sheet ---- */
+@media (max-width: 900px) {
+  .order { grid-template-columns: 1fr; padding: 10px; }
+  .cartbar {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px; position: fixed; z-index: 40;
+    left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); min-height: 52px; padding: 0 16px;
+    border-radius: 14px; border: 0; cursor: pointer; font-weight: 600;
+    background: var(--c-primary); color: var(--c-on-primary); box-shadow: 0 6px 24px var(--c-shadow);
+  }
+  .cart {
+    position: fixed; z-index: 55; left: 0; right: 0; bottom: 0; max-height: 90dvh; border-radius: 18px 18px 0 0;
+    transform: translateY(105%); transition: transform .22s; padding-bottom: calc(12px + env(safe-area-inset-bottom));
+    box-shadow: 0 -8px 40px var(--c-shadow);
+  }
+  .cart.open { transform: none; }
+  .closecart { display: inline-flex; }
+}
+@media (max-width: 480px) {
+  .tgrid { grid-template-columns: repeat(2, 1fr); }
+  .igrid { grid-template-columns: repeat(2, 1fr); }
+  .bar { flex-wrap: wrap; }
+  .bar .input { flex-basis: 100%; order: 3; }
+}
+</style>

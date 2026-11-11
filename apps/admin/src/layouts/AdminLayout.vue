@@ -1,0 +1,80 @@
+<script setup>
+import { computed, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { useAuth } from '@/stores/auth'
+import HeaderControls from '@shared/ui/HeaderControls.vue'
+import { moduleNav } from '@/modules'
+
+const auth = useAuth()
+const route = useRoute()
+const open = ref(false)
+
+// the menu only lists pages this user is allowed to open
+const base = [
+  { to: '/', label: 'Dashboard', exact: true },
+  { to: '/categories', label: 'Categories', perm: 'menu.manage', group: 'Setup' },
+  { to: '/items', label: 'Menu items', perm: 'menu.manage', group: 'Setup' },
+  { to: '/tables', label: 'Tables', perm: 'table.manage', group: 'Setup' },
+  { to: '/staff', label: 'Staff', perm: 'staff.manage', group: 'Setup' },
+  { to: '/settings', label: 'Outlet & GST', perm: 'settings.manage', group: 'Setup' },
+]
+// module menus (orders, inventory, hr, reports) come from src/modules/*.js
+const nav = [...base, ...moduleNav]
+const links = computed(() => {
+  const order = [undefined, 'Operations', 'Setup', 'Back office', 'Insights']
+  const rank = (g) => { const i = order.indexOf(g); return i < 0 ? order.length : i }
+  return nav.filter((n) => !n.perm || auth.can(n.perm)).map((n, i) => ({ n, i })).sort((x, y) => rank(x.n.group) - rank(y.n.group) || x.i - y.i).map((x) => x.n)
+})
+const isActive = (l) => (l.exact ? route.path === l.to : route.path === l.to || route.path.startsWith(l.to + '/'))
+watch(() => route.path, () => { open.value = false })
+</script>
+
+<template>
+  <div class="shell">
+    <header class="top">
+      <button class="btn btn-ghost burger" aria-label="Menu" @click="open = !open">☰</button>
+      <strong class="brand">Admin</strong>
+      <span class="spacer" />
+      <HeaderControls />
+    </header>
+
+    <div class="body">
+      <div v-if="open" class="scrim" @click="open = false" />
+      <aside class="side" :class="{ open }">
+        <template v-for="(l, i) in links" :key="l.to"><div v-if="l.group && l.group !== links[i - 1]?.group" class="grp">{{ l.group }}</div><router-link :to="l.to" class="nav" :class="{ on: isActive(l) }">{{ l.label }}</router-link></template>
+      </aside>
+      <main class="main"><router-view /></main>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.shell { height: 100dvh; display: flex; flex-direction: column; }
+.top {
+  display: flex; align-items: center; gap: 10px; padding: 8px 14px; min-height: 52px;
+  background: var(--c-surface); border-bottom: 1px solid var(--c-border); z-index: 20;
+}
+.brand { font-size: 16px; }
+.burger { display: none; font-size: 20px; padding: 4px 10px; }
+.body { flex: 1; min-height: 0; display: flex; position: relative; }
+.side {
+  width: 220px; flex-shrink: 0; padding: 12px; display: flex; flex-direction: column; gap: 4px;
+  background: var(--c-surface); border-right: 1px solid var(--c-border); overflow: auto;
+}
+.grp { margin: 10px 12px 2px; font-size: 11px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; color: var(--c-text-faint); }
+.nav { padding: 10px 12px; border-radius: 10px; text-decoration: none; font-weight: 600; color: var(--c-text-muted); }
+.nav:hover { background: var(--c-hover); color: var(--c-text); }
+.nav.on { background: var(--c-active); color: var(--c-on-active); }
+.main { flex: 1; min-width: 0; overflow: auto; padding-bottom: env(safe-area-inset-bottom); }
+.scrim { display: none; }
+
+@media (max-width: 860px) {
+  .burger { display: inline-flex; }
+  .side {
+    position: absolute; z-index: 30; top: 0; bottom: 0; left: 0; width: min(280px, 82vw);
+    transform: translateX(-100%); transition: transform .2s; box-shadow: 4px 0 24px var(--c-shadow);
+  }
+  .side.open { transform: none; }
+  .scrim { display: block; position: absolute; inset: 0; z-index: 25; background: var(--c-overlay); }
+}
+</style>

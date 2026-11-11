@@ -1,0 +1,63 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type Config struct {
+	Env         string
+	HTTPAddr    string
+	DatabaseURL string
+	// MigrateURL is used only to run migrations. With a pooled host (Neon "-pooler") migrations need the DIRECT
+	// connection, so set DATABASE_URL_UNPOOLED. Empty = migrate with DatabaseURL (local Docker).
+	MigrateURL string
+	JWTSecret  string
+	AccessTTL   time.Duration
+	RefreshTTL  time.Duration
+	CORSOrigins []string
+}
+
+func get(key, def string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return def
+}
+
+func getInt(key string, def int) int {
+	if v, err := strconv.Atoi(get(key, "")); err == nil {
+		return v
+	}
+	return def
+}
+
+func Load() (*Config, error) {
+	c := &Config{
+		Env:         get("APP_ENV", "local"),
+		HTTPAddr:    get("HTTP_ADDR", ":"+get("PORT", "8080")), // hosts like Render give the port in PORT
+		DatabaseURL: get("DATABASE_URL", ""),
+		MigrateURL:  get("DATABASE_URL_UNPOOLED", ""),
+		JWTSecret:   get("JWT_SECRET", ""),
+		AccessTTL:   time.Duration(getInt("ACCESS_TOKEN_MINUTES", 30)) * time.Minute,
+		RefreshTTL:  time.Duration(getInt("REFRESH_TOKEN_DAYS", 14)) * 24 * time.Hour,
+	}
+	for _, o := range strings.Split(get("CORS_ORIGINS", "http://localhost:5173,http://localhost:5174,http://localhost:5175,http://localhost:5176"), ",") {
+		if o = strings.TrimSpace(o); o != "" {
+			c.CORSOrigins = append(c.CORSOrigins, o)
+		}
+	}
+	if c.DatabaseURL == "" {
+		return nil, fmt.Errorf("DATABASE_URL is required")
+	}
+	if c.MigrateURL == "" {
+		c.MigrateURL = c.DatabaseURL
+	}
+	if len(c.JWTSecret) < 16 {
+		return nil, fmt.Errorf("JWT_SECRET must be at least 16 characters")
+	}
+	return c, nil
+}

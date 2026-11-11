@@ -1,0 +1,116 @@
+# Engineering guide (read this before touching code)
+
+SaaS POS for Indian restaurants. Go API + PostgreSQL + several separate Vue 3 PWA apps.
+
+```
+backend/            Go API (module github.com/crew/online-pos/backend)
+  cmd/server/         main.go + routes_<module>.go  (one register function per module)
+  internal/           auth, catalog, staff, billing, httpx, hooks, ...  one package per module
+  migrations/         NNNNNN_name.up.sql / .down.sql   (golang-migrate, applied on server start)
+apps/admin/         Admin app (owner + manager)        port 5174   login: app="admin"
+apps/pos/           POS PWA (cashier, waiter, kitchen)  port 5173   login: app="pos"
+apps/crm/           CRM app (our own sales/support team) port 5175  login: /api/crm/auth/login
+apps/qr/            Customer QR menu (public)           port 5176
+shared/             code shared by all apps: theme/palette.js, ui/*.vue, api/client.js, styles/base.css ...
+```
+
+The apps are SEPARATE: separate code, separate login, separate session, separate deploy. They only share `shared/`.
+
+## Hard rules
+
+1. **Colors**: black / gray / white only. Every color lives in `shared/theme/palette.js`. NEVER write a color
+   code (#hex, rgb(), hsl()) anywhere else. In CSS use `var(--c-text)`, `var(--c-surface)`, `var(--c-primary)` ...
+   (see `shared/theme/palette.js` for the token names, camelCase becomes `--c-kebab-case`).
+   Show state with text, weight, borders and shapes, not hue.
+2. **Responsive + PWA**: every screen must work on a 390px phone and on desktop. No sideways page scroll.
+   Buttons at least 40px tall. Use the existing building blocks: `.page`, `.card`, `.list`, `.list-row`, `.btn`,
+   `.input`, `.field`, `.form-grid`, `.badge`, `.chip`, `Modal.vue` (bottom sheet on phones), `ConfirmModal.vue`.
+   Read `shared/styles/base.css` and one or two existing views (`apps/admin/src/views/ItemsView.vue`,
+   `TablesView.vue`, `StaffView.vue`) and copy their style.
+3. **Money** is always integer **paise** (bigint). Convert only for display (`@shared/api/money`: `formatINR`,
+   `toPaise`, `toRupees`). Quantities of stock use `numeric(14,3)`.
+4. **Never trust the browser**: validate every field on the server, check ownership of every id
+   (`brand_id` / `outlet_id` must match the signed-in user), return clean 4xx errors with plain-English messages.
+5. **RBAC is FIXED** (same for every restaurant, owners cannot edit it). Use `auth.Perm("x.y")` / `auth.AnyPerm(...)`.
+   Do not add roles or edit `role_permissions`. Permissions that exist:
+   `panel.admin|pos|waiter|kitchen, order.create, order.void, discount.apply, bill.generate, bill.reprint,
+   kitchen.view, qr.approve, table.view, table.manage, menu.manage, staff.manage, settings.manage, report.view,
+   inventory.manage, expense.manage, hr.manage, salary.manage, shift.manage`.
+   Who has what: owner = all admin ones incl. `salary.manage` + `settings.manage`; manager = admin app minus
+   `salary.manage`/`settings.manage`; cashier = pos; waiter = waiter; kitchen = kitchen. Owner and manager open the
+   Admin app only.
+6. **Outlets**: everything operational belongs to ONE outlet. Handlers behind `auth.Outlet()` get the outlet with
+   `auth.OutletID(r.Context())` (validated against the user). Brand-wide data uses `auth.FromContext(r.Context()).BrandID`.
+7. **Every mutation that matters** should write a row to `audit_logs` (brand_id, outlet_id, user_id, action, entity,
+   entity_id, meta).
+8. No new third-party dependencies (Go or npm) unless truly unavoidable; if you add one, say so in your report.
+   Charts: draw with inline SVG / CSS using palette variables (no chart library).
+9. Plain English UI text. The product owner reads Hinglish but the UI is English.
+
+## Go conventions (copy `backend/internal/catalog/*.go` and `backend/internal/staff/staff.go`)
+
+- One package per module: `type Handler struct{ DB *pgxpool.Pool }`, `func New(db) *Handler`, methods are handlers.
+- JSON helpers in `internal/httpx`: `httpx.JSON`, `httpx.Error`, `httpx.Fail(w, err)` (maps DB errors),
+  `httpx.Decode` (rejects unknown fields), `httpx.ID(w, r, "id")` (validated UUID path param), `httpx.IsUUID`.
+- Queries use `$1::uuid` casts and compare `id::text` to strings, like the existing code. Use transactions for
+  multi-row writes.
+- Routes are registered in `cmd/server/routes_<module>.go` inside the register function you own. The router you get is
+  already authenticated and (for outlet modules) outlet-scoped. Example:
+  `r.With(auth.Perm("inventory.manage")).Get("/stock/materials", h.ListMaterials)`
+- Run `gofmt -w`, `go vet ./...`, `go build ./...` before you finish. Add Go tests for pure logic.
+- After a paid bill the core calls `hooks.AfterPaid` functions inside the payment transaction (see
+  `internal/hooks`). A module appends its function in its register function.
+
+## Database
+
+- Local Postgres runs in Docker: container `pos_postgres`, host port **5433**, user `pos`, password `pos_local_pass`.
+  The shared dev database `pos` and API port 8080 belong to the integrator: **do not use them**.
+- Create your OWN database and run your OWN API instance:
+  ```
+  docker exec pos_postgres psql -U pos -d postgres -c "CREATE DATABASE pos_<yourmodule>"
+  export DATABASE_URL="postgres://pos:pos_local_pass@localhost:5433/pos_<yourmodule>?sslmode=disable"
+  export JWT_SECRET="local-dev-secret-please-change-0123456789" APP_ENV=local HTTP_ADDR=:<yourport>
+  cd backend && go run ./cmd/seed && go run ./cmd/server        # migrations apply automatically
+  ```
+  (Go is at `C:\Program Files\Go\bin`; add it to PATH in Git Bash: `export PATH="/c/Program Files/Go/bin:$PATH"`.)
+- Migrations: only create files inside the number range you were given (`NNNNNN_name.up.sql` + `.down.sql`).
+  Tables must carry `outlet_id uuid NOT NULL REFERENCES outlets(id)` when they are per-outlet, use `uuid` ids
+  (`gen_random_uuid()`), `timestamptz`, `bigint` paise, and `created_at/updated_at` (there is a `set_updated_at()` trigger function).
+- Existing tables you may read (see `backend/migrations/000001..5`): brands, outlets, users, user_outlets, roles,
+  categories, items, areas, dining_tables, orders, order_items, kots, bills, payments, shifts, notifications ...
+  Do not alter them; ask the integrator in your report if you need a change.
+- Business dates are India time: use `AT TIME ZONE 'Asia/Kolkata'` when grouping by day.
+
+## Seed logins (after `go run ./cmd/seed`)
+
+| who | email | password | app |
+|---|---|---|---|
+| owner | owner@demo.local | Owner@12345 | admin |
+| manager | manager@demo.local | Manager@12345 | admin |
+| cashier | cashier@demo.local | Cashier@12345 | pos |
+| waiter | waiter@demo.local | Waiter@12345 | pos |
+| kitchen | kitchen@demo.local | Kitchen@12345 | pos |
+| CRM super admin | admin@crm.local | Admin@12345 | /api/crm/auth/login |
+
+Login: `POST /api/auth/login {"email","password","app":"admin"|"pos"}` returns `access_token`. Send
+`Authorization: Bearer <token>` and `X-Outlet-ID: <outlet uuid>` (the id is in `GET /api/me` -> outlets[0].id).
+
+## Frontend conventions
+
+- Admin app extension points (so modules never edit shared files): `apps/admin/src/modules/<module>.js` exports
+  `{ routes: [...], nav: [...] }`; views live in `apps/admin/src/views/<module>/`. Routes are children of the admin
+  layout, paths have no `/admin` prefix. Menu entry: `{ to: '/stock', label: 'Stock', perm: 'inventory.manage', group: 'Back office' }`
+  (groups: `Operations`, `Setup`, `Back office`, `Insights`).
+- Use `api()` from `@shared/api/client` (adds token + outlet header, refreshes the token), toast from
+  `@shared/stores/toast`, `useAuth` from `@/stores/auth` (`auth.can('perm')`, `auth.outlet`, `auth.me`).
+- Always show loading, empty and error states. Disable buttons while saving. Confirm destructive actions with ConfirmModal.
+- Build check: `cd apps/<app> && npm run build`. To try it live against your own API:
+  `API_URL=http://localhost:<yourapiport> npx vite --port <yourfrontendport>` inside the app folder.
+- A headless browser check is welcome: Edge is at `C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`
+  (use `puppeteer-core`, install it OUTSIDE the project, in your scratchpad folder).
+
+## Done means
+
+Backend builds and vets clean; your API check script (`backend/scripts/<module>_check.sh`, curl based, prints
+ok/FAIL like `rbac_check.sh`) passes against your own database; every endpoint is permission-guarded and validated;
+the frontend builds; screens work at 390px and 1280px; no color codes outside the palette file.

@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.env
+*.log
+.vscode/
+.idea/
+backend/bin/
+backend/tmp/
+frontend/public/icons/
+frontend/dev-dist/
+.oc_out
+.neon
+.env.local
