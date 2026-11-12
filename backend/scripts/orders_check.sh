@@ -126,6 +126,19 @@ expect "manager sees order history" 200 $MANAGER GET "/orders"
 has "history lists invoice" "$INV"
 expect "bad date refused" 400 $MANAGER GET "/orders?from=nope"
 
+echo "== bill search (cashier) and active-order fields =="
+expect "cashier finds the bill by invoice no" 200 $CASHIER GET "/bills/find?q=$(node -e "console.log(encodeURIComponent('$INV'))")"
+has "search returns that invoice" "$INV"
+expect "empty search returns nothing" 200 $CASHIER GET "/bills/find?q="
+expect "waiter cannot search bills" 403 $WAITER GET "/bills/find?q=1"
+expect "kitchen cannot search bills" 403 $KITCHEN GET "/bills/find?q=1"
+expect "waiter starts an order on table 3" 201 $WAITER POST /orders/send "{\"table_id\":\"$TC\",\"items\":[{\"item_id\":\"$I1\",\"qty\":1}]}"
+SA=$(jget id)
+expect "active orders carry cooking_kots and bill_id" 200 $CASHIER GET /orders/active
+has "cooking_kots field is there" '"cooking_kots"'
+has "bill_id field is there" '"bill_id"'
+expect "cashier cancels that test order" 200 $CASHIER POST /orders/$SA/cancel '{"reason":"search test done"}'
+
 echo "== cancelling a wrong KOT =="
 expect "waiter sends a KOT to table 3 by mistake" 201 $WAITER POST /orders/send "{\"table_id\":\"$TC\",\"items\":[{\"item_id\":\"$I1\",\"qty\":2}]}"
 CO=$(jget id); CK=$(node -e "const o=JSON.parse(require('fs').readFileSync('.oc_out','utf8'));console.log(o.kots[0].id)")

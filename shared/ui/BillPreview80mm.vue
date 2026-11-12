@@ -33,6 +33,8 @@ const method = (m) => ({ cash: 'Cash', upi: 'UPI', card: 'Card', other: 'Other' 
         <button class="btn btn-sm" @click="print">Print</button>
       </div>
 
+      <slot name="below" />
+
       <div class="scroll">
         <div class="paper" id="print-area">
           <div class="center bold big">{{ o.name }}</div>

@@ -10,6 +10,9 @@ DB=pos_test
 export PGDB=$DB
 export JWT_SECRET="local-dev-secret-please-change-0123456789" APP_ENV=local HTTP_ADDR=":$PORT" API="http://localhost:$PORT"
 export DATABASE_URL="postgres://pos:pos_local_pass@localhost:5433/$DB?sslmode=disable"
+# backend/.env may hold the real Neon URLs. Migrations use DATABASE_URL_UNPOOLED, so pin it to the test DB,
+# otherwise the test server would run migrations on the REAL database.
+export DATABASE_URL_UNPOOLED="$DATABASE_URL"
 
 go build -o bin/server.exe ./cmd/server || exit 1
 

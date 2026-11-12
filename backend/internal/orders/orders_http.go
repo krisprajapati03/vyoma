@@ -161,6 +161,8 @@ type activeRow struct {
 	BillRequested bool      `json:"bill_requested"`
 	ReadyKots     int       `json:"ready_kots"`
 	PendingQR     int       `json:"pending_qr"`
+	CookingKots   int       `json:"cooking_kots"` // sent to the kitchen, not ready yet
+	BillID        *string   `json:"bill_id"`      // the unpaid bill if one exists (a reprint keeps its discount)
 }
 
 // Active lists every open order of the outlet (tables screen, takeaway and delivery tabs).
@@ -171,7 +173,9 @@ func (h *Handler) Active(w http.ResponseWriter, r *http.Request) {
 		       COALESCE((SELECT sum(quantity) FROM order_items i WHERE i.order_id=o.id AND i.status='active'),0),
 		       COALESCE((SELECT sum(quantity*unit_price) FROM order_items i WHERE i.order_id=o.id AND i.status='active'),0),
 		       (SELECT count(*) FROM kots k WHERE k.order_id=o.id AND k.status='ready'),
-		       (SELECT count(*) FROM kots k WHERE k.order_id=o.id AND k.status='pending_approval')
+		       (SELECT count(*) FROM kots k WHERE k.order_id=o.id AND k.status='pending_approval'),
+		       (SELECT count(*) FROM kots k WHERE k.order_id=o.id AND k.status IN ('new','preparing')),
+		       (SELECT b.id::text FROM bills b WHERE b.order_id=o.id AND b.status='unpaid' LIMIT 1)
 		FROM orders o LEFT JOIN dining_tables t ON t.id=o.table_id
 		WHERE o.outlet_id::text=$1 AND o.status IN ('open','billed') ORDER BY o.created_at`, outletOf(r))
 	if err != nil {
@@ -185,7 +189,7 @@ func (h *Handler) Active(w http.ResponseWriter, r *http.Request) {
 		var tname string
 		var no int
 		if err := rows.Scan(&a.OrderID, &a.TableID, &a.Type, &no, &tname, &a.Status, &a.CreatedAt, &a.BillRequested,
-			&a.Items, &a.Amount, &a.ReadyKots, &a.PendingQR); err != nil {
+			&a.Items, &a.Amount, &a.ReadyKots, &a.PendingQR, &a.CookingKots, &a.BillID); err != nil {
 			httpx.Fail(w, err)
 			return
 		}

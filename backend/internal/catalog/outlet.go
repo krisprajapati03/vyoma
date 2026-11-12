@@ -46,8 +46,11 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 	}
 	var name string
 	_ = h.DB.QueryRow(r.Context(), `SELECT name FROM users WHERE id::text=$1`, c.Subject).Scan(&name)
+	var quickCancel bool
+	_ = h.DB.QueryRow(r.Context(), `SELECT quick_cancel FROM brands WHERE id::text=$1`, c.BrandID).Scan(&quickCancel)
 	httpx.JSON(w, http.StatusOK, map[string]any{
-		"id": c.Subject, "name": name, "role": c.Role, "brand_id": c.BrandID, "perms": c.Perms, "outlets": outlets,
+		"quick_cancel": quickCancel,
+		"id":           c.Subject, "name": name, "role": c.Role, "brand_id": c.BrandID, "perms": c.Perms, "outlets": outlets,
 		"features": auth.FeatureMap(r.Context(), h.DB, c.BrandID, "qr_ordering", "inventory"),
 	})
 }

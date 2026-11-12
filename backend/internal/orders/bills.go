@@ -528,3 +528,46 @@ func (h *Handler) CloseShift(w http.ResponseWriter, r *http.Request) {
 	audit(r.Context(), h.DB, c.BrandID, outletOf(r), c.Subject, "shift.close", "shift", id, map[string]any{"expected": s.ExpectedCash, "counted": in.ClosingCash})
 	httpx.JSON(w, http.StatusOK, map[string]any{"shift": s})
 }
+
+type billFound struct {
+	ID        string    `json:"id"`
+	InvoiceNo string    `json:"invoice_no"`
+	Label     string    `json:"label"`
+	Status    string    `json:"status"` // unpaid | paid
+	Total     int64     `json:"total"`
+	At        time.Time `json:"at"`
+}
+
+// FindBills looks a bill up by (part of) its invoice number, the order number or the table name.
+// Used by the cashier's "Bill No" search; only the last 30 days, newest first, at most 20.
+func (h *Handler) FindBills(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if q == "" || len(q) > 40 {
+		httpx.JSON(w, http.StatusOK, []billFound{})
+		return
+	}
+	rows, err := h.DB.Query(r.Context(), `
+		SELECT b.id::text, b.invoice_no, o.order_type, o.order_no, COALESCE(t.name,''), b.status, b.grand_total, COALESCE(b.paid_at, b.created_at)
+		FROM bills b JOIN orders o ON o.id=b.order_id LEFT JOIN dining_tables t ON t.id=o.table_id
+		WHERE b.outlet_id::text=$1 AND b.status <> 'void' AND b.created_at > now() - interval '30 days'
+		  AND (b.invoice_no ILIKE '%'||$2||'%' OR o.order_no::text = $2 OR t.name ILIKE $2)
+		ORDER BY b.created_at DESC LIMIT 20`, outletOf(r), q)
+	if err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	defer rows.Close()
+	out := []billFound{}
+	for rows.Next() {
+		var b billFound
+		var otype, tname string
+		var no int
+		if err := rows.Scan(&b.ID, &b.InvoiceNo, &otype, &no, &tname, &b.Status, &b.Total, &b.At); err != nil {
+			httpx.Fail(w, err)
+			return
+		}
+		b.Label = label(otype, tname, no)
+		out = append(out, b)
+	}
+	httpx.JSON(w, http.StatusOK, out)
+}

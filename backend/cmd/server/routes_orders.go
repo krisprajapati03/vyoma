@@ -30,6 +30,7 @@ func registerOrders(r chi.Router, d *Deps) {
 
 	// billing (cashier)
 	r.With(auth.Perm("bill.generate")).Post("/orders/{id}/bill", o.GenerateBill)
+	r.With(auth.AnyPerm("bill.generate", "bill.reprint")).Get("/bills/find", o.FindBills) // cashier: search by bill no
 	r.With(auth.AnyPerm("bill.generate", "bill.reprint", "report.view")).Get("/bills/{id}", o.GetBill)
 	r.With(auth.Perm("bill.generate")).Post("/bills/{id}/pay", o.Pay)
 
