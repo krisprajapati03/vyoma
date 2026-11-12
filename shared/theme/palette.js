@@ -6,7 +6,7 @@
  * Never write a color code (#fff, rgb(), etc.) anywhere else.
  * In CSS use:   color: var(--c-text);   background: var(--c-surface);
  *
- * Current palette: Black / Gray / White.
+ * Current palette: Black / Gray / White. The only colors are the 5 table-card colors (tableBlank ... tablePrinted).
  */
 
 export const palette = {
@@ -37,11 +37,12 @@ export const palette = {
     hover: '#f0f0f1',
     // overlay behind modals
     overlay: 'rgba(0, 0, 0, 0.45)',
-    // status colors kept in gray scale; use label text + weight, not hue
-    statusFree: '#ffffff',
-    statusBusy: '#d4d4d8',
-    statusBill: '#52525b',
-    onStatusBill: '#ffffff',
+    // TABLE CARDS ONLY (like Petpooja): the one place where color is allowed
+    tableBlank: '#fafafa',      // free table (drawn with a dashed border)
+    tableRunning: '#bfdbfe',    // order running, nothing cooking (blue)
+    tableKot: '#fde68a',        // KOT sent, kitchen is cooking (yellow)
+    tableAttention: '#fed7aa',  // a KOT is ready to serve / a QR order is waiting (orange)
+    tablePrinted: '#bbf7d0',    // bill printed or requested (green)
     // thermal bill preview is always black on white (it is paper)
     paper: '#ffffff',
     paperInk: '#000000',
@@ -68,10 +69,11 @@ export const palette = {
     onActive: '#18181b',
     hover: '#222226',
     overlay: 'rgba(0, 0, 0, 0.65)',
-    statusFree: '#18181b',
-    statusBusy: '#3f3f46',
-    statusBill: '#d4d4d8',
-    onStatusBill: '#18181b',
+    tableBlank: '#1f1f23',
+    tableRunning: '#1e3a5f',
+    tableKot: '#5b4a10',
+    tableAttention: '#7c3a12',
+    tablePrinted: '#14532d',
     paper: '#ffffff',
     paperInk: '#000000',
     shadow: 'rgba(0, 0, 0, 0.5)',
