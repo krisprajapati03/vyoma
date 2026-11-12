@@ -86,6 +86,7 @@ func collect(ctx context.Context, db *pgxpool.Pool, sql, arg string) ([]string, 
 type Guard struct {
 	DB     *pgxpool.Pool
 	Tokens *Tokens
+	IP     *IPAccess // per-outlet network lock (nil = no lock)
 
 	mu    sync.Mutex
 	cache map[string]cachedP
@@ -96,8 +97,8 @@ type cachedP struct {
 	exp time.Time
 }
 
-func NewGuard(db *pgxpool.Pool, t *Tokens) *Guard {
-	return &Guard{DB: db, Tokens: t, cache: map[string]cachedP{}}
+func NewGuard(db *pgxpool.Pool, t *Tokens, ip *IPAccess) *Guard {
+	return &Guard{DB: db, Tokens: t, IP: ip, cache: map[string]cachedP{}}
 }
 
 // Flush forgets cached permissions (call after changing roles or users).
@@ -164,7 +165,10 @@ func OutletID(ctx context.Context) string {
 
 // Outlet picks the working outlet from the X-Outlet-ID header and checks the user
 // really belongs to it. With a single outlet the header is optional.
-func Outlet() func(http.Handler) http.Handler {
+//
+// It also enforces the outlet's network lock: when the outlet allows only certain IP addresses, POS staff
+// (everyone except owner/manager) are refused from any other address, on every request.
+func (g *Guard) Outlet() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			c := FromContext(r.Context())
@@ -178,6 +182,17 @@ func Outlet() func(http.Handler) http.Handler {
 			}
 			for _, o := range c.OutletIDs {
 				if o == id {
+					if g.IP != nil && !exemptFromIPLock(c.Perms) {
+						ok, err := g.IP.Allowed(r.Context(), id, clientIP(r))
+						if err != nil {
+							httpx.Error(w, http.StatusInternalServerError, "server error")
+							return
+						}
+						if !ok {
+							httpx.Error(w, http.StatusForbidden, msgWrongNetwork)
+							return
+						}
+					}
 					next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), outletKey{}, id)))
 					return
 				}

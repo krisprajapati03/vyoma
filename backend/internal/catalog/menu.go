@@ -11,7 +11,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-type Handler struct{ DB *pgxpool.Pool }
+type Handler struct {
+	DB *pgxpool.Pool
+	IP *auth.IPAccess // set with WithIP; used to refresh the network-lock cache
+}
 
 func New(db *pgxpool.Pool) *Handler { return &Handler{DB: db} }
 

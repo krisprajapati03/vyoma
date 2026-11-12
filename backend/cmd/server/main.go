@@ -45,14 +45,15 @@ func main() {
 	defer pool.Close()
 
 	tokens := auth.NewTokens(cfg.JWTSecret, cfg.AccessTTL)
-	authH := auth.NewHandler(pool, tokens, cfg.RefreshTTL)
-	guard := auth.NewGuard(pool, tokens)
+	ipAccess := auth.NewIPAccess(pool)
+	authH := auth.NewHandler(pool, tokens, cfg.RefreshTTL, ipAccess)
+	guard := auth.NewGuard(pool, tokens, ipAccess)
 	hub := realtime.NewHub()
 	notifier := notify.New(pool, hub)
-	d := &Deps{DB: pool, Cfg: cfg, Tokens: tokens, Guard: guard, Auth: authH, Hub: hub, Notifier: notifier, Orders: orders.New(pool, notifier)}
+	d := &Deps{DB: pool, Cfg: cfg, Tokens: tokens, Guard: guard, Auth: authH, IP: ipAccess, Hub: hub, Notifier: notifier, Orders: orders.New(pool, notifier)}
 
 	r := chi.NewRouter()
-	r.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer)
+	r.Use(middleware.RequestID, auth.ClientIPMiddleware(cfg.ClientIPHeader), middleware.Recoverer)
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   cfg.CORSOrigins,
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
@@ -93,7 +94,7 @@ func main() {
 				registerBrandRoutes(r, d)
 
 				r.Group(func(r chi.Router) {
-					r.Use(auth.Outlet())
+					r.Use(guard.Outlet())
 					registerOutletRoutes(r, d)
 					registerOrders(r, d)
 					registerInventory(r, d)

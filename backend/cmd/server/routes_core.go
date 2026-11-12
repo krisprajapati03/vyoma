@@ -22,7 +22,7 @@ func registerBrandRoutes(r chi.Router, d *Deps) {
 
 // registerOutletRoutes: everything that works inside ONE outlet (X-Outlet-ID header, checked against the user).
 func registerOutletRoutes(r chi.Router, d *Deps) {
-	cat := catalog.New(d.DB)
+	cat := catalog.New(d.DB).WithIP(d.IP)
 	billH := billing.NewHandler(d.DB)
 	menuOrOrder := auth.AnyPerm("menu.manage", "order.create")
 	tableView := auth.AnyPerm("table.view", "table.manage")
@@ -30,6 +30,12 @@ func registerOutletRoutes(r chi.Router, d *Deps) {
 	r.Get("/outlet", cat.GetOutlet)
 	r.With(auth.Perm("settings.manage")).Put("/outlet", cat.UpdateOutlet)
 	r.Get("/setup/status", cat.SetupStatus)
+
+	// network lock: which public IP addresses the POS staff of this outlet may use
+	r.With(auth.Perm("settings.manage")).Get("/outlet/network", cat.NetworkInfo)
+	r.With(auth.Perm("settings.manage")).Post("/outlet/network/rules", cat.AddIPRule)
+	r.With(auth.Perm("settings.manage")).Delete("/outlet/network/rules/{id}", cat.DeleteIPRule)
+	r.With(auth.Perm("settings.manage")).Put("/outlet/network/lock", cat.SetIPLock)
 
 	r.With(auth.Perm("order.create")).Get("/menu", cat.Menu)
 

@@ -39,6 +39,42 @@ const example = computed(() => {
   return { taxable, tax, total: Math.round((taxable + tax) / 100) * 100 }
 })
 
+// ---- network lock: staff can use the POS only from the restaurant's own internet connection ----
+const net = ref(null)
+const newIp = ref('')
+const newLabel = ref('')
+const netBusy = ref(false)
+
+async function loadNet() {
+  try { net.value = await api('/outlet/network') } catch (e) { toast.error(e.message) }
+}
+onMounted(loadNet)
+
+async function addIp(ip, label) {
+  netBusy.value = true
+  try {
+    await api('/outlet/network/rules', { method: 'POST', body: { ip, label } })
+    newIp.value = ''; newLabel.value = ''
+    await loadNet()
+    toast.ok('IP address added')
+  } catch (e) { toast.error(e.message) } finally { netBusy.value = false }
+}
+async function removeIp(r) {
+  if (!confirm(`Remove ${r.cidr}?`)) return
+  netBusy.value = true
+  try { await api(`/outlet/network/rules/${r.id}`, { method: 'DELETE' }); await loadNet() }
+  catch (e) { toast.error(e.message) } finally { netBusy.value = false }
+}
+async function setLock(on) {
+  netBusy.value = true
+  try {
+    await api('/outlet/network/lock', { method: 'PUT', body: { enabled: on } })
+    await loadNet()
+    toast.ok(on ? 'Network lock is ON' : 'Network lock is OFF')
+  } catch (e) { toast.error(e.message); await loadNet() } finally { netBusy.value = false }
+}
+const myIpListed = computed(() => net.value?.rules.some((r) => r.cidr === net.value.my_ip))
+
 async function save() {
   busy.value = true
   try {
@@ -131,6 +167,51 @@ async function save() {
 
       <div class="row" style="justify-content:flex-end"><button class="btn btn-lg" :disabled="busy">Save settings</button></div>
     </form>
+
+    <div v-if="net" class="card pad stack" style="margin-top:16px">
+      <h2>Network lock</h2>
+      <p class="hint">
+        When ON, cashiers, waiters and kitchen can sign in and work only from the IP addresses below
+        (your restaurant's internet connection). Owner and manager are never blocked.
+      </p>
+
+      <label class="row sw">
+        <span class="switch"><input type="checkbox" :checked="net.ip_lock" :disabled="netBusy" @change="setLock($event.target.checked)" /><span /></span>
+        <span><b>Allow staff only from these IP addresses</b><br />
+          <span class="small muted">Add at least one address before turning this on.</span></span>
+      </label>
+
+      <div class="example">
+        This device is connecting from <b>{{ net.my_ip }}</b>.
+        <span class="muted small">Open this page while connected to the restaurant's WiFi, then tap the button.</span>
+        <div style="margin-top:8px">
+          <button type="button" class="btn" :disabled="netBusy || myIpListed" @click="addIp(net.my_ip, 'Restaurant WiFi')">
+            {{ myIpListed ? 'Already added' : 'Add this IP as restaurant WiFi' }}
+          </button>
+        </div>
+      </div>
+
+      <p v-if="!net.rules.length" class="empty">No IP addresses added yet.</p>
+      <div v-for="r in net.rules" :key="r.id" class="row" style="justify-content:space-between;gap:8px">
+        <span><b>{{ r.cidr }}</b> <span class="muted small">{{ r.label }}</span></span>
+        <button type="button" class="btn btn-ghost" :disabled="netBusy" @click="removeIp(r)">Remove</button>
+      </div>
+
+      <form class="form-grid" @submit.prevent="addIp(newIp, newLabel)">
+        <label class="field"><span class="label">IP address (or range)</span>
+          <input class="input" v-model="newIp" placeholder="103.21.5.10 or 103.21.5.0/24" autocapitalize="off" required />
+        </label>
+        <label class="field"><span class="label">Name (optional)</span>
+          <input class="input" v-model="newLabel" maxlength="80" placeholder="Main WiFi" />
+        </label>
+        <div class="field full"><button class="btn" :disabled="netBusy">Add address</button></div>
+      </form>
+
+      <p class="hint">
+        Most home and shop internet plans change their public IP now and then. If staff suddenly cannot sign in,
+        open this page from the restaurant WiFi and add the new address, or ask your internet provider for a fixed IP.
+      </p>
+    </div>
   </div>
 </template>
 

@@ -1,0 +1,82 @@
+package auth
+
+import (
+	"context"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func TestClientIPMiddleware(t *testing.T) {
+	get := func(header, set string) string {
+		var got string
+		h := ClientIPMiddleware(header)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = clientIP(r) }))
+		req := httptest.NewRequest("GET", "/", nil)
+		req.RemoteAddr = "10.0.0.9:5555"
+		if set != "" {
+			req.Header.Set("X-Forwarded-For", set)
+		}
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		return got
+	}
+	// no trusted header configured: a caller cannot invent its address
+	if g := get("", "1.2.3.4"); g != "10.0.0.9" {
+		t.Fatalf("untrusted header was used: %s", g)
+	}
+	// behind our proxy: the LAST value is the one the proxy appended; an invented first value is ignored
+	if g := get("X-Forwarded-For", "9.9.9.9, 103.21.5.10"); g != "103.21.5.10" {
+		t.Fatalf("want last hop, got %s", g)
+	}
+	// garbage header falls back to the socket address
+	if g := get("X-Forwarded-For", "not-an-ip"); g != "10.0.0.9" {
+		t.Fatalf("garbage header: %s", g)
+	}
+}
+
+func TestAllowedMatching(t *testing.T) {
+	_, n24, _ := net.ParseCIDR("103.21.5.0/24")
+	_, n1, _ := net.ParseCIDR("49.36.1.7/32")
+	a := &IPAccess{cache: map[string]cachedRules{
+		"locked": {locked: true, nets: []*net.IPNet{n24, n1}, exp: farFuture()},
+		"open":   {locked: false, exp: farFuture()},
+		"empty":  {locked: true, exp: farFuture()},
+	}}
+	cases := []struct {
+		outlet, ip string
+		want       bool
+	}{
+		{"locked", "103.21.5.200", true},
+		{"locked", "49.36.1.7", true},
+		{"locked", "49.36.1.8", false},
+		{"locked", "8.8.8.8", false},
+		{"locked", "garbage", false},
+		{"open", "8.8.8.8", true},
+		{"empty", "103.21.5.200", false}, // locked + empty list allows nobody
+	}
+	for _, c := range cases {
+		got, err := a.Allowed(context.Background(), c.outlet, c.ip)
+		if err != nil || got != c.want {
+			t.Errorf("%s %s: got %v err %v, want %v", c.outlet, c.ip, got, err, c.want)
+		}
+	}
+	// at sign-in one matching outlet is enough; no outlets = not blocked here
+	if ok, _ := a.AllowedForAny(context.Background(), []string{"locked", "open"}, "8.8.8.8"); !ok {
+		t.Error("an unlocked outlet should let sign-in through")
+	}
+	if ok, _ := a.AllowedForAny(context.Background(), []string{"locked"}, "8.8.8.8"); ok {
+		t.Error("wrong network must be refused")
+	}
+	if ok, _ := a.AllowedForAny(context.Background(), nil, "8.8.8.8"); !ok {
+		t.Error("no outlets: nothing to lock")
+	}
+}
+
+func TestExemptFromIPLock(t *testing.T) {
+	if !exemptFromIPLock([]string{"menu.manage", "panel.admin"}) {
+		t.Error("admin panel users must be exempt")
+	}
+	if exemptFromIPLock([]string{"panel.pos", "order.create"}) {
+		t.Error("cashier must not be exempt")
+	}
+}

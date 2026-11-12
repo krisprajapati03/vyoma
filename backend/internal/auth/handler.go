@@ -17,11 +17,12 @@ type Handler struct {
 	DB         *pgxpool.Pool
 	Tokens     *Tokens
 	RefreshTTL time.Duration
+	IP         *IPAccess // per-outlet network lock (nil = no lock)
 	limiter    *failLimiter
 }
 
-func NewHandler(db *pgxpool.Pool, t *Tokens, refreshTTL time.Duration) *Handler {
-	return &Handler{DB: db, Tokens: t, RefreshTTL: refreshTTL, limiter: newFailLimiter(5, 15*time.Minute)}
+func NewHandler(db *pgxpool.Pool, t *Tokens, refreshTTL time.Duration, ip *IPAccess) *Handler {
+	return &Handler{DB: db, Tokens: t, RefreshTTL: refreshTTL, IP: ip, limiter: newFailLimiter(5, 15*time.Minute)}
 }
 
 type tokenResponse struct {
@@ -65,7 +66,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.limiter.reset(key)
-	h.issueForUser(w, r.Context(), id, in.App)
+	h.issueForUser(w, r, id, in.App)
 }
 
 // ---------------- POS staff: quick PIN login on shared devices ----------------
@@ -97,7 +98,7 @@ func (h *Handler) PinLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	h.limiter.reset(key)
 	// PIN sign-in exists for shared devices, so it only works in the POS app
-	h.issueForUser(w, r.Context(), in.UserID, "pos")
+	h.issueForUser(w, r, in.UserID, "pos")
 }
 
 // ---------------- CRM staff ----------------
@@ -146,7 +147,7 @@ func (h *Handler) Refresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if subjType == "user" {
-		h.issueForUser(w, ctx, subjID, app)
+		h.issueForUser(w, r, subjID, app)
 		return
 	}
 	var name, role string
@@ -169,7 +170,8 @@ func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 
 // ---------------- internals ----------------
 
-func (h *Handler) issueForUser(w http.ResponseWriter, ctx context.Context, userID, app string) {
+func (h *Handler) issueForUser(w http.ResponseWriter, r *http.Request, userID, app string) {
+	ctx := r.Context()
 	p, err := LoadPrincipal(ctx, h.DB, userID)
 	if errors.Is(err, ErrExpired) {
 		httpx.Error(w, http.StatusForbidden, "this restaurant's subscription has expired. Please contact support to renew")
@@ -186,6 +188,18 @@ func (h *Handler) issueForUser(w http.ResponseWriter, ctx context.Context, userI
 	if msg := appMismatch(app, p.Perms); msg != "" {
 		httpx.Error(w, http.StatusForbidden, msg)
 		return
+	}
+	// network lock: POS staff may only sign in from their restaurant's own connection (see ipaccess.go)
+	if h.IP != nil && !exemptFromIPLock(p.Perms) {
+		ok, err := h.IP.AllowedForAny(ctx, p.Outlets, clientIP(r))
+		if err != nil {
+			httpx.Error(w, http.StatusInternalServerError, "server error")
+			return
+		}
+		if !ok {
+			httpx.Error(w, http.StatusForbidden, msgWrongNetwork)
+			return
+		}
 	}
 	_, _ = h.DB.Exec(ctx, `UPDATE users SET last_login_at=now() WHERE id::text=$1`, userID)
 

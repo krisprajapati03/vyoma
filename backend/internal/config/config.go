@@ -14,11 +14,14 @@ type Config struct {
 	DatabaseURL string
 	// MigrateURL is used only to run migrations. With a pooled host (Neon "-pooler") migrations need the DIRECT
 	// connection, so set DATABASE_URL_UNPOOLED. Empty = migrate with DatabaseURL (local Docker).
-	MigrateURL string
-	JWTSecret  string
+	MigrateURL  string
+	JWTSecret   string
 	AccessTTL   time.Duration
 	RefreshTTL  time.Duration
 	CORSOrigins []string
+	// ClientIPHeader: the header your hosting proxy fills with the caller's IP ("X-Forwarded-For" on Vercel/Render/Fly).
+	// Empty = the API is reached directly, so only the socket address is trusted. Used by the per-outlet IP lock.
+	ClientIPHeader string
 }
 
 func get(key, def string) string {
@@ -37,13 +40,14 @@ func getInt(key string, def int) int {
 
 func Load() (*Config, error) {
 	c := &Config{
-		Env:         get("APP_ENV", "local"),
-		HTTPAddr:    get("HTTP_ADDR", ":"+get("PORT", "8080")), // hosts like Render give the port in PORT
-		DatabaseURL: get("DATABASE_URL", ""),
-		MigrateURL:  get("DATABASE_URL_UNPOOLED", ""),
-		JWTSecret:   get("JWT_SECRET", ""),
-		AccessTTL:   time.Duration(getInt("ACCESS_TOKEN_MINUTES", 30)) * time.Minute,
-		RefreshTTL:  time.Duration(getInt("REFRESH_TOKEN_DAYS", 14)) * 24 * time.Hour,
+		Env:            get("APP_ENV", "local"),
+		HTTPAddr:       get("HTTP_ADDR", ":"+get("PORT", "8080")), // hosts like Render give the port in PORT
+		DatabaseURL:    get("DATABASE_URL", ""),
+		MigrateURL:     get("DATABASE_URL_UNPOOLED", ""),
+		JWTSecret:      get("JWT_SECRET", ""),
+		AccessTTL:      time.Duration(getInt("ACCESS_TOKEN_MINUTES", 30)) * time.Minute,
+		RefreshTTL:     time.Duration(getInt("REFRESH_TOKEN_DAYS", 14)) * 24 * time.Hour,
+		ClientIPHeader: get("CLIENT_IP_HEADER", ""),
 	}
 	for _, o := range strings.Split(get("CORS_ORIGINS", "http://localhost:5173,http://localhost:5174,http://localhost:5175,http://localhost:5176"), ",") {
 		if o = strings.TrimSpace(o); o != "" {

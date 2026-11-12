@@ -16,6 +16,7 @@ type Deps struct {
 	Tokens *auth.Tokens
 	Guard  *auth.Guard
 	Auth   *auth.Handler
+	IP     *auth.IPAccess
 
 	Hub      *realtime.Hub
 	Notifier *notify.Notifier
