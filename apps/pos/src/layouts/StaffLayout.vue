@@ -57,4 +57,10 @@ function beforeLogout() {
 }
 .brand { font-size: 16px; letter-spacing: .3px; margin-right: 4px; }
 .main { flex: 1; min-height: 0; overflow: auto; }
+.top > * { flex-shrink: 0; }
+@media (max-width: 600px) {
+  .top { flex-wrap: nowrap; gap: 6px; padding: 6px 8px; min-height: 48px; overflow-x: auto; }
+  .brand { font-size: 15px; margin-right: 0; }
+  .top :deep(.btn-sm) { padding-left: 8px; padding-right: 8px; white-space: nowrap; font-size: 13px; }
+}
 </style>

@@ -36,6 +36,32 @@ const tab = ref('tables')       // tables | takeaway | delivery
 const areaFilter = ref('all')
 const category = ref('all')
 const search = ref('')
+const searchFocus = ref(false)
+
+// category chips: on desktop scroll with mouse drag or wheel (touch scrolls natively)
+let chipDrag = null
+let chipMoved = false
+function chipDown(e) {
+  if (e.pointerType !== 'mouse' || e.button !== 0) return
+  chipDrag = { x: e.clientX, left: e.currentTarget.scrollLeft }
+  chipMoved = false
+}
+function chipMove(e) {
+  if (!chipDrag) return
+  const dx = e.clientX - chipDrag.x
+  if (Math.abs(dx) > 4) chipMoved = true
+  if (chipMoved) e.currentTarget.scrollLeft = chipDrag.left - dx
+}
+function chipUp() { chipDrag = null }
+function chipClick(e) {
+  if (chipMoved) { e.stopPropagation(); e.preventDefault(); chipMoved = false } // a drag is not a click
+}
+function chipWheel(e) {
+  const el = e.currentTarget
+  if (el.scrollWidth <= el.clientWidth || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return
+  e.preventDefault()
+  el.scrollLeft += e.deltaY
+}
 const cartOpen = ref(false)
 const busy = ref(false)
 const showPay = ref(false)
@@ -436,15 +462,15 @@ function slipClosed() {
     <!-- ============ STEP 2: menu + order ============ -->
     <div v-else class="order">
       <section class="menu">
-        <div class="row bar">
-          <button class="btn btn-outline btn-sm" @click="back">← Back</button>
-          <strong class="where">{{ c.label }}</strong>
-          <input class="input" v-model="search" placeholder="Search item..." />
+        <div class="row bar" :class="{ searching: searchFocus }">
+          <button v-show="!searchFocus" class="btn btn-outline btn-sm" @click="back">← Back</button>
+          <input class="input" v-model="search" placeholder="Search item..." @focus="searchFocus = true" @blur="searchFocus = false" />
+          <strong v-show="!searchFocus" class="where">{{ c.label }}</strong>
         </div>
 
         <p v-if="!menu" class="empty">Loading menu...</p>
         <template v-else>
-          <div class="chips">
+          <div class="chips" @pointerdown="chipDown" @pointermove="chipMove" @pointerup="chipUp" @pointerleave="chipUp" @wheel="chipWheel" @click.capture="chipClick">
             <button class="chip" :class="{ on: category === 'all' }" @click="category = 'all'">All</button>
             <button v-for="k in menu.categories" :key="k.id" class="chip" :class="{ on: category === k.id }" @click="category = k.id">{{ k.name }}</button>
           </div>
@@ -645,7 +671,11 @@ function slipClosed() {
 .seg { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--c-secondary); border-radius: 10px; padding: 3px; gap: 3px; }
 .seg button { border: 0; background: transparent; padding: 10px; border-radius: 8px; font-weight: 600; cursor: pointer; min-height: 40px; color: var(--c-on-secondary); }
 .seg button.on { background: var(--c-active); color: var(--c-on-active); }
-.chips { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; flex-shrink: 0; }
+.chips { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; flex-shrink: 0; cursor: grab; user-select: none; }
+@media (hover: none), (max-width: 600px) {
+  .chips { scrollbar-width: none; padding-bottom: 2px; }
+  .chips::-webkit-scrollbar { display: none; }
+}
 .chip { padding: 7px 16px; border-radius: 999px; white-space: nowrap; cursor: pointer; font-weight: 600; min-height: 38px; background: var(--c-surface); border: 1px solid var(--c-border-strong); }
 .chip:hover { background: var(--c-hover); }
 .chip.on { background: var(--c-active); color: var(--c-on-active); border-color: var(--c-active); }
@@ -694,13 +724,13 @@ function slipClosed() {
 .bar { gap: 10px; }
 .bar .input { flex: 1; min-width: 0; }
 .where { white-space: nowrap; }
-.igrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; overflow: auto; align-content: start; padding-bottom: 80px; }
-.item { position: relative; text-align: left; padding: 12px; cursor: pointer; display: flex; flex-direction: column; gap: 6px; min-height: 92px; }
+.igrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; overflow: auto; align-content: start; grid-auto-rows: max-content; padding-bottom: 80px; }
+.item { position: relative; text-align: left; padding: 12px; cursor: pointer; display: flex; flex-direction: column; gap: 6px; min-height: 92px; height: auto; box-sizing: border-box; }
 .item:hover:not(:disabled) { border-color: var(--c-primary); }
 .item:active:not(:disabled) { background: var(--c-hover); }
 .item:disabled { opacity: .5; cursor: not-allowed; }
-.name { font-weight: 600; padding-right: 18px; }
-.price { margin-top: auto; color: var(--c-text-muted); font-weight: 600; }
+.name { font-weight: 600; padding-right: 18px; overflow-wrap: anywhere; line-height: 1.35; }
+.price { margin-top: auto; padding-top: 2px; color: var(--c-text-muted); font-weight: 600; flex-shrink: 0; }
 .qbadge { position: absolute; bottom: 10px; right: 10px; min-width: 26px; height: 26px; padding: 0 7px; border-radius: 99px; display: grid; place-items: center; font-weight: 800; background: var(--c-active); color: var(--c-on-active); }
 .dot { position: absolute; top: 10px; right: 10px; width: 12px; height: 12px; border: 2px solid var(--c-text); }
 .dot.veg { border-radius: 2px; }
@@ -750,10 +780,26 @@ function slipClosed() {
   .cart.open { transform: none; }
   .closecart { display: inline-flex; }
 }
+@media (max-width: 600px) {
+  .top { flex-wrap: wrap; gap: 8px; align-items: center; }
+  .wrap { padding: 10px; gap: 8px; }
+  .top { gap: 6px; }
+  .top .head { flex: 1 1 100%; flex-direction: row; align-items: baseline; }
+  .top .head h1 { font-size: 17px; margin: 0; }
+  .top .head .muted { display: none; }
+  .seg button { min-height: 34px; padding: 6px; font-size: 14px; }
+  .chip { min-height: 32px; padding: 4px 14px; font-size: 14px; }
+  .legend { gap: 4px 12px; font-size: 11px; }
+  .bsearch { flex: 1 1 0; min-width: 0; }
+  .top > .btn { flex: 0 0 auto; white-space: nowrap; min-height: 34px; padding: 4px 12px; font-size: 13px; }
+  .bsearch .input { min-height: 34px; padding: 4px 10px; font-size: 13px; }
+}
 @media (max-width: 480px) {
   .tgrid { grid-template-columns: repeat(2, 1fr); }
   .igrid { grid-template-columns: repeat(2, 1fr); }
-  .bar { flex-wrap: wrap; }
-  .bar .input { flex-basis: 100%; order: 3; }
+  .bar { flex-wrap: nowrap; gap: 8px; }
+  .bar > * { flex-shrink: 0; white-space: nowrap; }
+  .bar .input { flex: 1 1 0; min-width: 0; flex-shrink: 1; min-height: 34px; padding: 4px 10px; font-size: 13px; }
+  .where { max-width: 38vw; overflow: hidden; text-overflow: ellipsis; }
 }
 </style>
