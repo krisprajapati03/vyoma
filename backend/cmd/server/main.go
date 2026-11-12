@@ -53,7 +53,7 @@ func main() {
 	d := &Deps{DB: pool, Cfg: cfg, Tokens: tokens, Guard: guard, Auth: authH, IP: ipAccess, Hub: hub, Notifier: notifier, Orders: orders.New(pool, notifier)}
 
 	r := chi.NewRouter()
-	r.Use(middleware.RequestID, auth.ClientIPMiddleware(cfg.ClientIPHeader), middleware.Recoverer)
+	r.Use(middleware.RequestID, auth.ClientIPMiddleware(cfg.ClientIPHeader, cfg.ClientIPSkip), middleware.Recoverer)
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   cfg.CORSOrigins,
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},

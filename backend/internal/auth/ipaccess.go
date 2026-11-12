@@ -19,13 +19,20 @@ import (
 // or Fly). Leave it empty when the API is reached directly: then only the socket address is trusted.
 // We never trust headers a caller could invent: from a comma list we take the LAST value, which is the one
 // our own proxy appended.
-func ClientIPMiddleware(header string) func(http.Handler) http.Handler {
+//
+// skip is how many of OUR OWN proxies sit after the one that records the caller. Example: browser -> Vercel -> Render:
+// Vercel writes "client", Render appends Vercel's address, so the list is "client, vercel" and skip=1 picks "client".
+func ClientIPMiddleware(header string, skip int) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if header != "" {
 				if v := strings.TrimSpace(r.Header.Get(header)); v != "" {
 					parts := strings.Split(v, ",")
-					if ip := net.ParseIP(strings.TrimSpace(parts[len(parts)-1])); ip != nil {
+					i := len(parts) - 1 - skip
+					if i < 0 {
+						i = 0
+					}
+					if ip := net.ParseIP(strings.TrimSpace(parts[i])); ip != nil {
 						r.RemoteAddr = net.JoinHostPort(ip.String(), "0")
 					}
 				}

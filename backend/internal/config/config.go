@@ -22,6 +22,8 @@ type Config struct {
 	// ClientIPHeader: the header your hosting proxy fills with the caller's IP ("X-Forwarded-For" on Vercel/Render/Fly).
 	// Empty = the API is reached directly, so only the socket address is trusted. Used by the per-outlet IP lock.
 	ClientIPHeader string
+	// ClientIPSkip: how many proxy hops to skip from the right of that header (Vercel -> Render needs 1).
+	ClientIPSkip int
 }
 
 func get(key, def string) string {
@@ -48,6 +50,7 @@ func Load() (*Config, error) {
 		AccessTTL:      time.Duration(getInt("ACCESS_TOKEN_MINUTES", 30)) * time.Minute,
 		RefreshTTL:     time.Duration(getInt("REFRESH_TOKEN_DAYS", 14)) * 24 * time.Hour,
 		ClientIPHeader: get("CLIENT_IP_HEADER", ""),
+		ClientIPSkip:   getInt("CLIENT_IP_SKIP", 0),
 	}
 	for _, o := range strings.Split(get("CORS_ORIGINS", "http://localhost:5173,http://localhost:5174,http://localhost:5175,http://localhost:5176"), ",") {
 		if o = strings.TrimSpace(o); o != "" {

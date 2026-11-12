@@ -9,9 +9,9 @@ import (
 )
 
 func TestClientIPMiddleware(t *testing.T) {
-	get := func(header, set string) string {
+	get := func(header string, skip int, set string) string {
 		var got string
-		h := ClientIPMiddleware(header)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = clientIP(r) }))
+		h := ClientIPMiddleware(header, skip)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = clientIP(r) }))
 		req := httptest.NewRequest("GET", "/", nil)
 		req.RemoteAddr = "10.0.0.9:5555"
 		if set != "" {
@@ -21,15 +21,15 @@ func TestClientIPMiddleware(t *testing.T) {
 		return got
 	}
 	// no trusted header configured: a caller cannot invent its address
-	if g := get("", "1.2.3.4"); g != "10.0.0.9" {
+	if g := get("", 0, "1.2.3.4"); g != "10.0.0.9" {
 		t.Fatalf("untrusted header was used: %s", g)
 	}
 	// behind our proxy: the LAST value is the one the proxy appended; an invented first value is ignored
-	if g := get("X-Forwarded-For", "9.9.9.9, 103.21.5.10"); g != "103.21.5.10" {
+	if g := get("X-Forwarded-For", 0, "9.9.9.9, 103.21.5.10"); g != "103.21.5.10" {
 		t.Fatalf("want last hop, got %s", g)
 	}
 	// garbage header falls back to the socket address
-	if g := get("X-Forwarded-For", "not-an-ip"); g != "10.0.0.9" {
+	if g := get("X-Forwarded-For", 0, "not-an-ip"); g != "10.0.0.9" {
 		t.Fatalf("garbage header: %s", g)
 	}
 }
@@ -78,5 +78,17 @@ func TestExemptFromIPLock(t *testing.T) {
 	}
 	if exemptFromIPLock([]string{"panel.pos", "order.create"}) {
 		t.Error("cashier must not be exempt")
+	}
+}
+
+func TestClientIPSkip(t *testing.T) {
+	var got string
+	h := ClientIPMiddleware("X-Forwarded-For", 1)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = clientIP(r) }))
+	req := httptest.NewRequest("GET", "/", nil)
+	req.RemoteAddr = "10.0.0.9:5555"
+	req.Header.Set("X-Forwarded-For", "103.21.5.10, 76.76.21.21") // client, then Vercel appended by Render
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	if got != "103.21.5.10" {
+		t.Fatalf("skip=1 should pick the client, got %s", got)
 	}
 }
