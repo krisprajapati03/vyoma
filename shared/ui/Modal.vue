@@ -37,6 +37,7 @@ onBeforeUnmount(() => { document.removeEventListener('keydown', onKey); document
 @media (max-width: 640px) {
   .overlay { align-items: end; padding: 0; }
   .sheet { width: 100%; max-height: 92dvh; border-radius: 18px 18px 0 0; }
+  .foot { flex-wrap: wrap; }
   .foot > * { flex: 1; }
 }
 </style>

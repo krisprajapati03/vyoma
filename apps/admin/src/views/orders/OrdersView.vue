@@ -132,6 +132,7 @@ const time = (iso) => new Date(iso).toLocaleString('en-IN', { dateStyle: 'short'
 
 <style scoped>
 .filters { display: grid; grid-template-columns: repeat(4, 1fr) auto; gap: 12px; align-items: end; }
+.filters > * { min-width: 0; }
 .rowbtn { width: 100%; background: transparent; border: 0; border-bottom: 1px solid var(--c-border); text-align: left; cursor: pointer; }
 .kot { border: 1px solid var(--c-border); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
 .it { font-size: 14px; }

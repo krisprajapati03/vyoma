@@ -194,7 +194,8 @@ onMounted(loadDay)
 .segbtn .lbl { display: none; font-size: 11px; }
 .segbtn.on { background: var(--c-active); color: var(--c-on-active); border-color: var(--c-active); }
 @media (min-width: 900px) { .segbtn { min-width: 76px; } .segbtn .lbl { display: block; } }
-@media (max-width: 560px) { .arow { flex-wrap: wrap; } .arow .seg { order: 3; width: 100%; } .arow .seg .segbtn { flex: 1; } }
+/* phone: name + P A H L + more, all on one line */
+@media (max-width: 560px) { .seg { gap: 4px; } .segbtn { min-width: 34px; min-height: 34px; padding: 2px 4px; border-radius: 8px; } .segbtn b { font-size: 14px; } }
 
 .gridwrap { overflow-x: auto; }
 .grid { border-collapse: collapse; font-size: 12px; min-width: 100%; }

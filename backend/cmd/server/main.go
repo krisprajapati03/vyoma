@@ -62,13 +62,15 @@ func main() {
 		MaxAge:           300,
 	}))
 
-	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
+	health := func(w http.ResponseWriter, r *http.Request) {
 		if err := pool.Ping(r.Context()); err != nil {
 			httpx.Error(w, http.StatusServiceUnavailable, "database down")
 			return
 		}
 		httpx.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
-	})
+	}
+	r.Get("/health", health)
+	r.Get("/api/health", health) // reachable through the frontend's /api proxy, so the app can poll it while the server wakes up
 
 	r.Route("/api", func(r chi.Router) {
 		// live events stream: long-lived, so it sits OUTSIDE the request timeout (it is guarded by a one-time ticket)
@@ -120,6 +122,7 @@ func main() {
 		Handler:           r,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	go keepAlive(ctx)
 	go func() {
 		log.Printf("API listening on %s (%s)", cfg.HTTPAddr, cfg.Env)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

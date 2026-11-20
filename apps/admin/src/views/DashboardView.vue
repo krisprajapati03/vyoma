@@ -69,5 +69,11 @@ const doneCount = computed(() => steps.value.filter((x) => x.done).length)
   border: 2px solid var(--c-border-strong); color: var(--c-text-muted);
 }
 .num.done { background: var(--c-active); color: var(--c-on-active); border-color: var(--c-active); }
-@media (max-width: 560px) { .step { flex-wrap: wrap; } .step .btn { width: 100%; } }
+/* phone: number, text and button stay on one row; the hint is cut to 2 lines */
+@media (max-width: 560px) {
+  .steps { gap: 6px; }
+  .step { gap: 8px; }
+  .num { width: 26px; height: 26px; font-size: 13px; border-width: 1.5px; }
+  .step .small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+}
 </style>

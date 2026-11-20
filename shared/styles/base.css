@@ -48,6 +48,8 @@ a { color: inherit; }
   font-size: 16px; /* 16px stops iOS zooming into the field */
 }
 textarea.input { min-height: 72px; resize: vertical; }
+.input { min-width: 0; max-width: 100%; } /* date/number fields have a wide default size that pushes grids past the screen on phones */
+.field, .form-grid > * { min-width: 0; }
 .input::placeholder { color: var(--c-text-faint); }
 .input:focus { border-color: var(--c-primary); box-shadow: 0 0 0 3px var(--c-hover); }
 .field { display: flex; flex-direction: column; gap: 6px; }

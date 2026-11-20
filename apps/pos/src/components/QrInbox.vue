@@ -36,7 +36,7 @@ onBeforeUnmount(() => offs.forEach((f) => f()))
 
 <template>
   <button class="btn btn-outline btn-sm" @click="open = true; load()">
-    QR guests <span v-if="waiting" class="badge solid">{{ waiting }}</span>
+    QR<span class="qr-long"> guests</span> <span v-if="waiting" class="badge solid">{{ waiting }}</span>
   </button>
 
   <Modal v-if="open" title="QR guests" wide @close="open = false">

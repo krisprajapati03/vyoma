@@ -37,7 +37,7 @@ function beforeLogout() {
     <header class="top">
       <strong class="brand">{{ titles[route.path] || 'POS' }}</strong>
       <button v-if="hasShift" class="btn btn-sm" :class="shift.isOpen ? 'btn-outline' : ''" @click="showShift = true">
-        {{ shift.isOpen ? 'Shift open' : 'Open shift' }}
+        <span class="lbl-long">{{ shift.isOpen ? 'Shift open' : 'Open shift' }}</span><span class="lbl-short">Shift</span>
       </button>
       <span class="spacer" />
       <QrInbox v-if="auth.can('qr.approve')" />
@@ -58,9 +58,15 @@ function beforeLogout() {
 .brand { font-size: 16px; letter-spacing: .3px; margin-right: 4px; }
 .main { flex: 1; min-height: 0; overflow: auto; }
 .top > * { flex-shrink: 0; }
+.lbl-short { display: none; }
+/* Phone: the bar is one fixed-height line that never scrolls; everything is made compact so it fits */
 @media (max-width: 600px) {
-  .top { flex-wrap: nowrap; gap: 6px; padding: 6px 8px; min-height: 48px; overflow-x: auto; }
-  .brand { font-size: 15px; margin-right: 0; }
+  .top { flex-wrap: nowrap; gap: 4px; padding: 6px 8px; min-height: 48px; overflow: visible; }
+  .brand { font-size: 15px; margin-right: 0; flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .spacer { min-width: 0; }
+  .lbl-long { display: none; }
+  .lbl-short { display: inline; }
   .top :deep(.btn-sm) { padding-left: 8px; padding-right: 8px; white-space: nowrap; font-size: 13px; }
+  .top :deep(.qr-long) { display: none; }
 }
 </style>

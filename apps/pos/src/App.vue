@@ -7,6 +7,8 @@ import Toasts from '@shared/ui/Toasts.vue'
 const auth = useAuth()
 const router = useRouter()
 const online = ref(navigator.onLine)
+const waking = ref(false) // Render free server is starting up (see shared/api/client.js)
+const onWaking = (e) => { waking.value = !!e.detail }
 
 const setOnline = () => { online.value = navigator.onLine }
 
@@ -28,12 +30,14 @@ let timer
 onMounted(() => {
   window.addEventListener('online', setOnline)
   window.addEventListener('offline', setOnline)
+  window.addEventListener('server-waking', onWaking)
   document.addEventListener('visibilitychange', onVisible)
   timer = setInterval(syncMe, 60_000)
 })
 onBeforeUnmount(() => {
   window.removeEventListener('online', setOnline)
   window.removeEventListener('offline', setOnline)
+  window.removeEventListener('server-waking', onWaking)
   document.removeEventListener('visibilitychange', onVisible)
   clearInterval(timer)
 })
@@ -41,6 +45,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div v-if="!online" class="offline">You are offline. Changes cannot be saved until the internet is back.</div>
+  <div v-else-if="waking" class="offline">Server is starting up (about a minute). Please wait, your request will go through automatically.</div>
   <router-view />
   <Toasts />
 </template>
