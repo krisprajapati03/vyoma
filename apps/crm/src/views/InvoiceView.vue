@@ -54,7 +54,6 @@ const print = () => window.print()
 <template>
   <div class="page">
     <div class="page-head noprint">
-      <router-link to="/invoices" class="btn btn-ghost btn-sm">← Invoices</router-link>
       <span class="spacer" />
       <button class="btn btn-outline" @click="print">Print</button>
       <template v-if="inv && inv.status === 'unpaid'">

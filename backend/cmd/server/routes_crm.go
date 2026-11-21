@@ -34,6 +34,8 @@ func registerCRM(r chi.Router, d *Deps) {
 	// brands, outlets, restaurant users
 	r.With(req("brands.view")).Get("/crm/brands", h.ListBrands)
 	r.With(req("brands.view")).Get("/crm/brands/{id}", h.GetBrand)
+	r.With(req("brands.view")).Get("/crm/brands/{id}/activation", h.BrandActivation)
+	r.With(req("brands.view")).Get("/crm/brands/{id}/overview", h.BrandOverview)
 	r.With(req("brands.write")).Put("/crm/brands/{id}", h.UpdateBrand)
 	r.With(req("brands.status")).Post("/crm/brands/{id}/status", h.SetBrandActive)
 	r.With(req("outlets.write")).Post("/crm/brands/{id}/outlets", h.AddOutlet)
@@ -43,6 +45,8 @@ func registerCRM(r chi.Router, d *Deps) {
 	r.With(req("users.reset")).Post("/crm/restaurant-users/{id}/reset", h.ResetRestaurantUser)
 
 	// plans
+	r.With(req("plans.view")).Get("/crm/modules", h.ListModules)
+	r.With(req("plans.write")).Put("/crm/modules/{key}/price", h.SetModulePrice)
 	r.With(req("plans.view")).Get("/crm/plans", h.ListPlans)
 	r.With(req("plans.write")).Post("/crm/plans", h.CreatePlan)
 	r.With(req("plans.write")).Put("/crm/plans/{id}", h.UpdatePlan)
@@ -54,6 +58,7 @@ func registerCRM(r chi.Router, d *Deps) {
 	r.With(req("subscriptions.write", "subscriptions.trial")).Post("/crm/brands/{id}/subscriptions", h.AssignSubscription)
 	r.With(req("subscriptions.write")).Post("/crm/subscriptions/{id}/renew", h.RenewSubscription)
 	r.With(req("subscriptions.extend")).Post("/crm/subscriptions/{id}/extend", h.ExtendSubscription)
+	r.With(req("subscriptions.write")).Post("/crm/subscriptions/{id}/extra-users", h.SetExtraUsers)
 	r.With(req("subscriptions.write")).Post("/crm/subscriptions/{id}/cancel", h.CancelSubscription)
 	r.With(req("subscriptions.write")).Post("/crm/subscriptions/{id}/change-plan", h.ChangePlan)
 

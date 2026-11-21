@@ -54,7 +54,7 @@ watch(() => route.path, () => { open.value = false })
   display: flex; align-items: center; gap: 10px; padding: 8px 14px; min-height: 52px;
   background: var(--c-surface); border-bottom: 1px solid var(--c-border); z-index: 20;
 }
-.brand { font-size: 16px; }
+.brand { font-size: 16px; white-space: nowrap; }
 .burger { display: none; font-size: 20px; padding: 4px 10px; }
 .body { flex: 1; min-height: 0; display: flex; position: relative; }
 .side {
@@ -85,6 +85,8 @@ watch(() => route.path, () => { open.value = false })
   .admin-shell { font-size: 13px; }
   .admin-shell .top { min-height: 44px; padding: 4px 8px; gap: 6px; }
   .admin-shell .top .btn-sm { min-height: 30px; }
+  .admin-shell .top > * { flex-shrink: 0; }
+  .admin-shell .top > .hc, .admin-shell .top .hc { flex-shrink: 1; min-width: 0; }
   .admin-shell .page { padding: 8px; gap: 8px; }
   .admin-shell h1 { font-size: 18px; }
   .admin-shell h2 { font-size: 15px; }

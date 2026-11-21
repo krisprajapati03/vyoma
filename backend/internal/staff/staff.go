@@ -206,7 +206,7 @@ func (h *Handler) outletsAllowed(r *http.Request, ids []string) bool {
 func (h *Handler) planLimitReached(r *http.Request) bool {
 	var max, used int
 	err := h.DB.QueryRow(r.Context(), `
-		SELECT p.max_users, (SELECT count(*) FROM users WHERE brand_id::text=$1 AND is_active)
+		SELECT p.max_users + s.extra_users, (SELECT count(*) FROM users WHERE brand_id::text=$1 AND is_active)
 		FROM subscriptions s JOIN plans p ON p.id=s.plan_id
 		WHERE s.brand_id::text=$1 AND s.status IN ('trial','active') AND s.ends_at > now()
 		ORDER BY s.ends_at DESC LIMIT 1`, caller(r).BrandID).Scan(&max, &used)
@@ -234,7 +234,7 @@ func (h *Handler) CreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.planLimitReached(r) {
-		httpx.Error(w, http.StatusForbidden, "your plan's staff limit is reached. Contact support to upgrade")
+		httpx.Error(w, http.StatusForbidden, "your staff limit is reached. Contact support to add extra users or upgrade your plan")
 		return
 	}
 	pw, err1 := hashOrEmpty(in.Password)

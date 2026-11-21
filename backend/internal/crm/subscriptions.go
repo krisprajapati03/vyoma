@@ -20,6 +20,7 @@ type subListRow struct {
 	EndsAt       *time.Time `json:"ends_at"`
 	DaysLeft     *int       `json:"days_left"`
 	Price        int64      `json:"price"`
+	ExtraUsers   int        `json:"extra_users"`
 }
 
 func (h *Handler) ListSubscriptions(w http.ResponseWriter, r *http.Request) {
@@ -29,7 +30,7 @@ func (h *Handler) ListSubscriptions(w http.ResponseWriter, r *http.Request) {
 	limit, offset := pageParams(r, 200, 500)
 	rows, err := h.DB.Query(r.Context(), `
 		SELECT b.id::text, b.name, b.is_active, cs.id::text, COALESCE(cs.plan_name,''), COALESCE(cs.eff,'none'), COALESCE(cs.billing_cycle,''), cs.ends_at,
-		       CASE WHEN cs.billing_cycle='yearly' THEN COALESCE(cs.price_yearly,0) ELSE COALESCE(cs.price_monthly,0) END
+		       CASE WHEN cs.billing_cycle='yearly' THEN COALESCE(cs.price_yearly,0) ELSE COALESCE(cs.price_monthly,0) END, COALESCE(cs.extra_users,0)
 		FROM brands b `+curSub+`
 		WHERE ($1='' OR b.name ILIKE $1 OR b.owner_name ILIKE $1)
 		  AND ($2='' OR COALESCE(cs.eff,'none')=$2)
@@ -43,7 +44,7 @@ func (h *Handler) ListSubscriptions(w http.ResponseWriter, r *http.Request) {
 	out := []subListRow{}
 	for rows.Next() {
 		var s subListRow
-		if err := rows.Scan(&s.BrandID, &s.Brand, &s.BrandActive, &s.SubID, &s.Plan, &s.Status, &s.BillingCycle, &s.EndsAt, &s.Price); err != nil {
+		if err := rows.Scan(&s.BrandID, &s.Brand, &s.BrandActive, &s.SubID, &s.Plan, &s.Status, &s.BillingCycle, &s.EndsAt, &s.Price, &s.ExtraUsers); err != nil {
 			httpx.Fail(w, err)
 			return
 		}
@@ -85,7 +86,7 @@ func (h *Handler) BrandSubscriptions(w http.ResponseWriter, r *http.Request) {
 // ---------------- helpers ----------------
 
 // planFits checks that the brand's current outlets and users fit inside the plan. Returns a reason or "".
-func planFits(r *http.Request, q querier, brandID, planID string) (string, error) {
+func planFits(r *http.Request, q querier, brandID, planID string, extraUsers int) (string, error) {
 	var name string
 	var maxO, maxU, outlets, users int
 	err := q.QueryRow(r.Context(), `
@@ -99,8 +100,8 @@ func planFits(r *http.Request, q querier, brandID, planID string) (string, error
 	if outlets > maxO {
 		return "the " + name + " plan allows " + itoa(maxO) + " outlet(s) but this restaurant has " + itoa(outlets) + ". Close an outlet or pick a bigger plan.", nil
 	}
-	if users > maxU {
-		return "the " + name + " plan allows " + itoa(maxU) + " users but this restaurant has " + itoa(users) + " active users. Pick a bigger plan.", nil
+	if users > maxU+extraUsers {
+		return "the " + name + " plan allows " + itoa(maxU+extraUsers) + " users but this restaurant has " + itoa(users) + " active users. Pick a bigger plan.", nil
 	}
 	return "", nil
 }
@@ -180,7 +181,7 @@ func (h *Handler) AssignSubscription(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, err)
 		return
 	}
-	if msg, err := planFits(r, tx, brandID, in.PlanID); err != nil {
+	if msg, err := planFits(r, tx, brandID, in.PlanID, 0); err != nil {
 		httpx.Fail(w, err)
 		return
 	} else if msg != "" {
@@ -248,13 +249,14 @@ func (h *Handler) AssignSubscription(w http.ResponseWriter, r *http.Request) {
 type subState struct {
 	ID, BrandID, PlanID, Status, Cycle string
 	EndsAt                             time.Time
+	ExtraUsers                         int
 }
 
 func lockSub(r *http.Request, q querier, id string) (subState, error) {
 	var s subState
 	err := q.QueryRow(r.Context(), `
-		SELECT id::text, brand_id::text, plan_id::text, status, billing_cycle, ends_at
-		FROM subscriptions WHERE id::text=$1 FOR UPDATE`, id).Scan(&s.ID, &s.BrandID, &s.PlanID, &s.Status, &s.Cycle, &s.EndsAt)
+		SELECT id::text, brand_id::text, plan_id::text, status, billing_cycle, ends_at, extra_users
+		FROM subscriptions WHERE id::text=$1 FOR UPDATE`, id).Scan(&s.ID, &s.BrandID, &s.PlanID, &s.Status, &s.Cycle, &s.EndsAt, &s.ExtraUsers)
 	return s, err
 }
 
@@ -300,12 +302,16 @@ func (h *Handler) RenewSubscription(w http.ResponseWriter, r *http.Request) {
 	var invoiceID string
 	if in.Invoice {
 		var name string
-		var price int64
-		if err := tx.QueryRow(ctx, `SELECT p.name, CASE WHEN $2='yearly' THEN p.price_yearly ELSE p.price_monthly END FROM plans p WHERE p.id::text=$1`, s.PlanID, s.Cycle).Scan(&name, &price); err != nil {
+		var price, extraEach int64
+		if err := tx.QueryRow(ctx, `
+			SELECT p.name, CASE WHEN $2='yearly' THEN p.price_yearly ELSE p.price_monthly END,
+			       CASE WHEN $2='yearly' THEN p.extra_user_yearly ELSE p.extra_user_monthly END
+			FROM plans p WHERE p.id::text=$1`, s.PlanID, s.Cycle).Scan(&name, &price, &extraEach); err != nil {
 			httpx.Fail(w, err)
 			return
 		}
-		invoiceID, _, err = createInvoice(r, tx, actor, s.BrandID, s.ID, name+" plan, "+s.Cycle+" renewal", price, true)
+		lines := subscriptionLines(name, s.Cycle, price, s.ExtraUsers, extraEach, "renewal")
+		invoiceID, _, err = createInvoiceLines(r, tx, actor, s.BrandID, s.ID, joinDesc(lines), lines, true)
 		if err != nil {
 			httpx.Fail(w, err)
 			return
@@ -461,7 +467,17 @@ func (h *Handler) ChangePlan(w http.ResponseWriter, r *http.Request) {
 		bad(w, "the restaurant is already on this plan")
 		return
 	}
-	if msg, err := planFits(r, tx, s.BrandID, in.PlanID); err != nil {
+	// extra users stay only if the new plan sells them; otherwise the restaurant must fit the plan's own limit
+	var sellsExtra bool
+	if err := tx.QueryRow(ctx, `SELECT (CASE WHEN $2='yearly' THEN extra_user_yearly ELSE extra_user_monthly END) > 0 FROM plans WHERE id::text=$1`, in.PlanID, cycle).Scan(&sellsExtra); err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	keep := 0
+	if sellsExtra {
+		keep = s.ExtraUsers
+	}
+	if msg, err := planFits(r, tx, s.BrandID, in.PlanID, keep); err != nil {
 		httpx.Fail(w, err)
 		return
 	} else if msg != "" {
@@ -474,14 +490,14 @@ func (h *Handler) ChangePlan(w http.ResponseWriter, r *http.Request) {
 	}
 	var newID string
 	if err := tx.QueryRow(ctx, `
-		INSERT INTO subscriptions (brand_id, plan_id, status, billing_cycle, starts_at, ends_at, created_by)
-		VALUES ($1::uuid,$2::uuid,$3,$4,now(),$5,$6::uuid) RETURNING id::text`,
-		s.BrandID, in.PlanID, s.Status, cycle, s.EndsAt, actor).Scan(&newID); err != nil {
+		INSERT INTO subscriptions (brand_id, plan_id, status, billing_cycle, starts_at, ends_at, created_by, extra_users)
+		VALUES ($1::uuid,$2::uuid,$3,$4,now(),$5,$6::uuid,$7) RETURNING id::text`,
+		s.BrandID, in.PlanID, s.Status, cycle, s.EndsAt, actor, keep).Scan(&newID); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
 	if err := audit(ctx, tx, actor, "subscription.change_plan", "subscription", newID, map[string]any{
-		"brand_id": s.BrandID, "from_subscription": id, "plan": planName, "cycle": cycle}); err != nil {
+		"brand_id": s.BrandID, "from_subscription": id, "plan": planName, "cycle": cycle, "extra_users": keep}); err != nil {
 		httpx.Fail(w, err)
 		return
 	}

@@ -19,6 +19,7 @@ const props = defineProps({
   planId: String,
   cycle: String,
   endsAt: String,
+  extraUsers: { type: Number, default: 0 },
   small: Boolean,
 })
 const emit = defineEmits(['changed'])
@@ -48,8 +49,24 @@ async function open(kind) {
   if (kind === 'change') f.value = { plan_id: props.planId || activePlans.value[0]?.id || '', billing_cycle: props.cycle || 'monthly' }
   if (kind === 'renew') f.value = { invoice: canInvoice.value }
   if (kind === 'extend') f.value = { days: 7, reason: '' }
+  if (kind === 'seats') { f.value = { extra: props.extraUsers }; pv.value = null }
   modal.value = kind
 }
+
+// extra users: ask the server what it would cost before saving
+const pv = ref(null)
+let pvTimer
+function previewSeats() {
+  clearTimeout(pvTimer)
+  pv.value = null
+  const n = Number(f.value.extra)
+  if (!Number.isInteger(n) || n < 0 || n > 1000 || n === props.extraUsers) return
+  pvTimer = setTimeout(async () => {
+    try { pv.value = await api(`/crm/subscriptions/${props.subId}/extra-users`, { method: 'POST', body: { extra_users: n, preview: true } }) }
+    catch (e) { pv.value = { error: e.message } }
+  }, 300)
+}
+const saveSeats = () => run(`/crm/subscriptions/${props.subId}/extra-users`, { extra_users: Number(f.value.extra) }, 'Extra users updated', goInvoice)
 
 async function run(path, body, okText, after) {
   busy.value = true
@@ -88,6 +105,7 @@ async function invoice() {
       <button v-if="canPaid" class="btn btn-outline" :class="{ 'btn-sm': small }" @click="open('change')">Change plan</button>
       <button v-if="canPaid" class="btn btn-outline" :class="{ 'btn-sm': small }" @click="open('renew')">Renew</button>
       <button v-if="auth.can('subscriptions.extend')" class="btn btn-outline" :class="{ 'btn-sm': small }" @click="open('extend')">Extend</button>
+      <button v-if="canPaid" class="btn btn-outline" :class="{ 'btn-sm': small }" @click="open('seats')">Extra users</button>
       <button v-if="canInvoice" class="btn btn-outline" :class="{ 'btn-sm': small }" :disabled="busy" @click="invoice">Invoice</button>
       <button v-if="canPaid" class="btn btn-outline" :class="{ 'btn-sm': small }" @click="modal = 'cancel'">Cancel</button>
     </template>
@@ -159,6 +177,29 @@ async function invoice() {
       </template>
     </Modal>
 
+    <Modal v-if="modal === 'seats'" title="Extra users" @close="modal = ''">
+      <form id="seform" class="stack" @submit.prevent="saveSeats">
+        <p class="muted">Users above the plan's limit are sold one by one. Right now this restaurant has <b>{{ extraUsers }}</b> extra user(s).</p>
+        <label class="field"><span class="label">Total extra users</span><input v-model.number="f.extra" class="input" type="number" min="0" max="1000" required @input="previewSeats" /></label>
+        <div v-if="pv" class="quote">
+          <p v-if="pv.error" class="error-text">{{ pv.error }}</p>
+          <template v-else>
+            <p>Allowed users become <b>{{ pv.allowed_users }}</b> ({{ pv.delta > 0 ? '+' : '' }}{{ pv.delta }}). {{ formatINR(pv.per_user) }} per extra user each {{ cycle === 'yearly' ? 'year' : 'month' }}.</p>
+            <p v-if="pv.total > 0" class="bold">Invoice now: {{ formatINR(pv.charge) }} + GST {{ formatINR(pv.tax) }} = {{ formatINR(pv.total) }}</p>
+            <p class="muted small">{{ pv.note }}</p>
+          </template>
+        </div>
+      </form>
+      <template #footer>
+        <button class="btn btn-outline" @click="modal = ''">Cancel</button>
+        <button class="btn" form="seform" :disabled="busy || !pv || pv.error">{{ pv && pv.total > 0 ? 'Add and create invoice' : 'Save' }}</button>
+      </template>
+    </Modal>
+
     <ConfirmModal v-if="modal === 'cancel'" title="Cancel subscription?" :message="`Cancel the subscription of ${brandName || 'this restaurant'}? They will lose access when the POS checks it.`" confirm-text="Cancel subscription" :busy="busy" @confirm="cancel" @close="modal = ''" />
   </div>
 </template>
+
+<style scoped>
+.quote { padding: 12px; border: 1px dashed var(--c-border-strong); border-radius: 10px; display: grid; gap: 6px; }
+</style>

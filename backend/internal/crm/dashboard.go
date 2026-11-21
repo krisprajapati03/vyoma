@@ -138,5 +138,9 @@ func (h *Handler) Dashboard(w http.ResponseWriter, r *http.Request) {
 		out["invoices"] = map[string]any{"unpaid": unpaid, "amount_due": due}
 	}
 
+	if err := h.dashboardExtras(ctx, role, out); err != nil {
+		httpx.Fail(w, err)
+		return
+	}
 	httpx.JSON(w, http.StatusOK, out)
 }

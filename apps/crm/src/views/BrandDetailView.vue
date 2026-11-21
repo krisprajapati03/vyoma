@@ -20,9 +20,19 @@ const loading = ref(true)
 const error = ref('')
 const busy = ref(false)
 
+const act = ref(null)
+const ov = ref(null) // plan, billing, modules and role access in one answer
 async function load() {
   try { d.value = await api(`/crm/brands/${id}`); error.value = '' } catch (e) { error.value = e.message } finally { loading.value = false }
+  try { act.value = await api(`/crm/brands/${id}/activation`) } catch { act.value = null }
+  try { ov.value = await api(`/crm/brands/${id}/overview`) } catch { ov.value = null }
 }
+const ACCESS = { ok: 'Access: working', grace: 'Access: in grace period', blocked: 'Access: BLOCKED', open: 'Access: no plan, unrestricted' }
+const BILLING = {
+  paid_up: 'Paid up', trial: 'On free trial', trial_no_invoice: 'Trial, no invoice yet', active_no_invoice: 'Active, no invoice',
+  payment_pending: 'Payment pending', overdue: 'Overdue', renew: 'Needs renewal', no_plan: 'No plan',
+}
+const openRole = ref('')
 onMounted(load)
 
 const b = computed(() => d.value?.brand)
@@ -104,8 +114,6 @@ async function copy(t) { toast.show((await copyText(t)) ? 'Copied' : 'Could not 
 
 <template>
   <div class="page">
-    <div class="page-head"><router-link to="/brands" class="btn btn-ghost btn-sm">← Restaurants</router-link></div>
-
     <p v-if="loading" class="empty">Loading...</p>
     <div v-else-if="error" class="card pad stack"><span class="error-text">{{ error }}</span><div><button class="btn btn-outline" @click="load">Try again</button></div></div>
 
@@ -134,6 +142,101 @@ async function copy(t) { toast.show((await copyText(t)) ? 'Copied' : 'Could not 
         </div>
       </div>
 
+      <!-- can this tenant use the POS right now, and why -->
+      <div v-if="ov" class="card pad banner" :class="'st-' + ov.access.state">
+        <strong>{{ ACCESS[ov.access.state] }}</strong>
+        <span>{{ ov.access.reason }}</span>
+      </div>
+
+      <!-- billing: invoices and what is owed -->
+      <div v-if="ov && auth.can('invoices.view')" class="card pad stack">
+        <div class="row wrap">
+          <h3>Billing</h3>
+          <span class="badge" :class="{ solid: ov.billing.state === 'paid_up', off: ['overdue', 'renew'].includes(ov.billing.state) }">{{ BILLING[ov.billing.state] }}</span>
+          <span class="spacer" />
+          <router-link :to="{ path: '/invoices', query: { brand: id } }" class="btn btn-outline btn-sm">All invoices ({{ ov.billing.invoice_count }})</router-link>
+        </div>
+        <p>{{ ov.billing.next_action }}</p>
+        <div class="tiles">
+          <div class="tile"><span class="muted small">Invoices</span><strong>{{ ov.billing.invoice_count }}</strong></div>
+          <div class="tile"><span class="muted small">Waiting for payment</span><strong>{{ formatINR(ov.billing.amount_due) }}</strong><span class="faint small">{{ ov.billing.unpaid }} invoice(s)<template v-if="ov.billing.overdue">, {{ ov.billing.overdue }} overdue</template></span></div>
+          <div class="tile"><span class="muted small">Paid so far</span><strong>{{ formatINR(ov.billing.paid_total) }}</strong></div>
+          <div class="tile"><span class="muted small">Last payment</span><strong>{{ ov.billing.last_payment_at ? fmtDate(ov.billing.last_payment_at) : 'None' }}</strong></div>
+        </div>
+        <div v-if="ov.billing.recent.length" class="list">
+          <router-link v-for="i in ov.billing.recent" :key="i.id" :to="'/invoices/' + i.id" class="list-row rowlink">
+            <div class="grow">
+              <div class="title">{{ i.invoice_no }}</div>
+              <div class="small muted">{{ i.description }} · issued {{ fmtDate(i.issued_on) }} · due {{ fmtDate(i.due_on) }}</div>
+            </div>
+            <div class="right small"><div class="bold">{{ formatINR(i.total) }}</div><div v-if="i.paid && i.paid < i.total" class="muted">paid {{ formatINR(i.paid) }}</div></div>
+            <span class="badge" :class="{ solid: i.status === 'paid', off: i.status === 'void' || i.overdue }">{{ i.overdue ? 'Overdue' : label(i.status) }}</span>
+          </router-link>
+        </div>
+        <p v-else class="muted small">No invoice has been created for this restaurant.</p>
+      </div>
+
+      <!-- modules the plan gives -->
+      <div v-if="ov" class="card pad stack">
+        <div class="row wrap"><h3>Modules</h3><span class="muted small">What this plan switches on for the tenant</span></div>
+        <div class="mods">
+          <div v-for="m in ov.modules" :key="m.label" class="mod" :class="{ off: !m.on }">
+            <span class="tick" :class="{ ok: m.on }">{{ m.on ? '✓' : '✕' }}</span>
+            <div class="grow">
+              <div class="bold">{{ m.label }}</div>
+              <div v-if="m.note" class="small faint">{{ m.note }}</div>
+            </div>
+            <span v-if="!m.core && !m.enforced" class="badge">Not enforced</span>
+            <span v-else-if="!m.core" class="badge">{{ m.on ? 'On' : 'Off' }}</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- who can do what -->
+      <div v-if="ov" class="card">
+        <div class="list-head">Who can use what (roles are fixed for every restaurant)</div>
+        <div class="list">
+          <div v-for="r in ov.roles" :key="r.code" class="list-row col">
+            <div class="row wrap click" @click="openRole = openRole === r.code ? '' : r.code">
+              <div class="grow">
+                <div class="title">{{ r.name }}</div>
+                <div class="small muted">Signs in to the {{ r.app }} · {{ r.active_users }} active login(s)</div>
+              </div>
+              <span class="badge">{{ r.perms.filter((p) => !p.blocked).length }} of {{ r.perms.length }} allowed</span>
+              <span class="small faint">{{ openRole === r.code ? '▲' : '▼' }}</span>
+            </div>
+            <div v-if="openRole === r.code" class="chips">
+              <span v-for="p in r.perms" :key="p.code" class="chip" :class="{ blocked: p.blocked }" :title="p.why">{{ p.label }}</span>
+              <span v-if="!r.perms.length" class="muted small">No extra permissions.</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- setup progress: read from the restaurant's real data, nobody types it -->
+      <div v-if="act" class="card pad stack">
+        <div class="row wrap">
+          <h3>Setup progress</h3>
+          <span class="badge" :class="{ solid: act.complete }">{{ act.done }} of {{ act.total }} done</span>
+          <span class="spacer" />
+          <span class="small muted">
+            <template v-if="act.last_order_at">Last order {{ fmtDateTime(act.last_order_at) }} · {{ act.paid_orders_7d }} paid orders in 7 days</template>
+            <template v-else>No orders yet</template>
+          </span>
+        </div>
+        <div class="bar"><span :style="{ width: (act.done / act.total) * 100 + '%' }" /></div>
+        <div class="steps">
+          <div v-for="s in act.steps" :key="s.key" class="step" :class="{ ok: s.done }">
+            <span class="tick">{{ s.done ? '✓' : '' }}</span>
+            <div class="grow">
+              <div class="bold">{{ s.label }}</div>
+              <div class="small muted">{{ s.detail }}</div>
+              <div v-if="!s.done" class="small faint">{{ s.hint }}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- subscription -->
       <div class="card pad stack">
         <h3>Subscription</h3>
@@ -144,8 +247,19 @@ async function copy(t) { toast.show((await copyText(t)) ? 'Copied' : 'Could not 
         </div>
         <p v-if="cur" class="muted">{{ cur.status === 'cancelled' ? 'Cancelled. Was valid until' : 'Valid until' }} <b>{{ fmtDate(cur.ends_at) }}</b> ({{ daysText(cur.days_left) }})</p>
         <p v-else class="muted">No plan assigned yet.</p>
-        <p v-if="d.max_outlets" class="small faint">Plan limits: {{ d.max_outlets }} outlet(s), {{ d.max_users }} users. In use: {{ b.outlets }} outlet(s), {{ b.users }} users.</p>
-        <SubActions :brand-id="id" :brand-name="b.name" :sub-id="cur?.id" :status="cur?.status || 'none'" :plan-id="cur?.plan_id" :cycle="cur?.billing_cycle" :ends-at="cur?.ends_at" @changed="load" />
+        <p v-if="ov?.access.until" class="muted">Staff can work until <b>{{ fmtDate(ov.access.until) }}</b> (plan end + {{ ov.access.grace_days }} day grace).</p>
+        <div v-if="ov?.seats" class="seats">
+          <div class="row wrap">
+            <strong>Users</strong>
+            <span class="badge" :class="{ off: ov.seats.used >= ov.seats.allowed }">{{ ov.seats.used }} of {{ ov.seats.allowed }} used</span>
+            <span class="muted small">{{ ov.seats.included }} in the plan<template v-if="ov.seats.extra"> + {{ ov.seats.extra }} extra</template></span>
+          </div>
+          <p v-if="ov.seats.extra" class="small muted">Extra users cost {{ formatINR(ov.seats.extra_cost) }} per {{ cur?.billing_cycle === 'yearly' ? 'year' : 'month' }} ({{ ov.seats.extra }} x {{ formatINR(ov.seats.extra_price) }}). Next renewal: {{ formatINR(ov.seats.renewal_before_gst) }} + GST.</p>
+          <p v-else-if="!ov.seats.offered" class="small faint">This plan does not sell extra users. Set a price on the Plans page to allow it.</p>
+          <p v-if="ov.seats.used >= ov.seats.allowed" class="small">The limit is full, the owner cannot create more logins. Use "Extra users" below to add some.</p>
+        </div>
+        <p v-if="d.max_outlets" class="small faint">Outlets: {{ b.outlets }} of {{ d.max_outlets }} used.</p>
+        <SubActions :brand-id="id" :brand-name="b.name" :sub-id="cur?.id" :status="cur?.status || 'none'" :plan-id="cur?.plan_id" :cycle="cur?.billing_cycle" :ends-at="cur?.ends_at" :extra-users="ov?.seats?.extra || 0" @changed="load" />
       </div>
 
       <!-- outlets -->
@@ -169,13 +283,6 @@ async function copy(t) { toast.show((await copyText(t)) ? 'Copied' : 'Could not 
             </div>
           </div>
         </div>
-      </div>
-
-      <!-- staff counts -->
-      <div class="card pad stack">
-        <h3>Staff accounts</h3>
-        <p v-if="!Object.keys(d.staff_by_role).length" class="muted">No active staff.</p>
-        <div class="row wrap"><span v-for="(n, r) in d.staff_by_role" :key="r" class="badge">{{ label(r) }}: {{ n }}</span></div>
       </div>
 
       <!-- history -->
@@ -273,6 +380,29 @@ async function copy(t) { toast.show((await copyText(t)) ? 'Copied' : 'Could not 
 </template>
 
 <style scoped>
+.seats { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--c-border); border-radius: 10px; }
+.banner { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.banner.st-blocked { background: var(--c-active); color: var(--c-on-active); }
+.banner.st-grace { border: 2px solid var(--c-border-strong); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.tile { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--c-border); border-radius: 10px; }
+.tile strong { font-size: 18px; }
+.mods { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px; }
+.mod { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--c-border); border-radius: 10px; }
+.mod.off { opacity: .6; }
+.mod .tick { flex: 0 0 24px; height: 24px; border-radius: 50%; border: 2px solid var(--c-border-strong); display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700; }
+.mod .tick.ok { background: var(--c-primary); border-color: var(--c-primary); color: var(--c-on-primary); }
+.col { flex-direction: column; align-items: stretch; gap: 8px; }
+.click { cursor: pointer; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--c-border-strong); font-size: 13px; }
+.chip.blocked { text-decoration: line-through; opacity: .55; }
+.bar { height: 10px; border-radius: 6px; background: var(--c-secondary); overflow: hidden; }
+.bar span { display: block; height: 100%; background: var(--c-primary); border-radius: 6px; }
+.steps { display: grid; gap: 10px; }
+.step { display: flex; gap: 12px; align-items: flex-start; }
+.tick { flex: 0 0 24px; height: 24px; border-radius: 50%; border: 2px solid var(--c-border-strong); display: inline-flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 700; }
+.step.ok .tick { background: var(--c-primary); border-color: var(--c-primary); color: var(--c-on-primary, var(--c-surface)); }
 .kv { display: grid; grid-template-columns: 120px 1fr; gap: 6px 12px; }
 .mid { font-size: 20px; }
 .cred { padding: 14px; border: 1px dashed var(--c-border-strong); border-radius: 12px; }

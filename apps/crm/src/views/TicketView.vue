@@ -53,8 +53,6 @@ async function addComment() {
 
 <template>
   <div class="page">
-    <div class="page-head"><router-link to="/tickets" class="btn btn-ghost btn-sm">← Tickets</router-link></div>
-
     <p v-if="loading" class="empty">Loading...</p>
     <div v-else-if="error" class="card pad stack"><span class="error-text">{{ error }}</span><div><button class="btn btn-outline" @click="load">Try again</button></div></div>
 

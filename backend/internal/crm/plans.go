@@ -10,22 +10,25 @@ import (
 )
 
 type plan struct {
-	ID           string          `json:"id"`
-	Code         string          `json:"code"`
-	Name         string          `json:"name"`
-	PriceMonthly int64           `json:"price_monthly"`
-	PriceYearly  int64           `json:"price_yearly"`
-	MaxOutlets   int             `json:"max_outlets"`
-	MaxUsers     int             `json:"max_users"`
-	Features     json.RawMessage `json:"features"`
-	IsActive     bool            `json:"is_active"`
-	Brands       int             `json:"brands"` // brands whose current subscription uses this plan
-	CreatedAt    time.Time       `json:"created_at"`
+	ID               string          `json:"id"`
+	Code             string          `json:"code"`
+	Name             string          `json:"name"`
+	PriceMonthly     int64           `json:"price_monthly"`
+	PriceYearly      int64           `json:"price_yearly"`
+	MaxOutlets       int             `json:"max_outlets"`
+	MaxUsers         int             `json:"max_users"`
+	ExtraUserMonthly int64           `json:"extra_user_monthly"` // paise per extra user per month, 0 = not sold
+	ExtraUserYearly  int64           `json:"extra_user_yearly"`
+	Features         json.RawMessage `json:"features"`
+	IsActive         bool            `json:"is_active"`
+	Brands           int             `json:"brands"` // brands whose current subscription uses this plan
+	CreatedAt        time.Time       `json:"created_at"`
 }
 
 func (h *Handler) ListPlans(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.DB.Query(r.Context(), `
-		SELECT p.id::text, p.code, p.name, p.price_monthly, p.price_yearly, p.max_outlets, p.max_users, p.features, p.is_active,
+		SELECT p.id::text, p.code, p.name, p.price_monthly, p.price_yearly, p.max_outlets, p.max_users,
+		       p.extra_user_monthly, p.extra_user_yearly, p.features, p.is_active,
 		       (SELECT count(*) FROM brands b `+curSub+` WHERE cs.plan_id=p.id AND cs.eff IN ('trial','active')), p.created_at
 		FROM plans p ORDER BY p.is_active DESC, p.price_monthly, p.name`)
 	if err != nil {
@@ -36,7 +39,7 @@ func (h *Handler) ListPlans(w http.ResponseWriter, r *http.Request) {
 	out := []plan{}
 	for rows.Next() {
 		var p plan
-		if err := rows.Scan(&p.ID, &p.Code, &p.Name, &p.PriceMonthly, &p.PriceYearly, &p.MaxOutlets, &p.MaxUsers, &p.Features, &p.IsActive, &p.Brands, &p.CreatedAt); err != nil {
+		if err := rows.Scan(&p.ID, &p.Code, &p.Name, &p.PriceMonthly, &p.PriceYearly, &p.MaxOutlets, &p.MaxUsers, &p.ExtraUserMonthly, &p.ExtraUserYearly, &p.Features, &p.IsActive, &p.Brands, &p.CreatedAt); err != nil {
 			httpx.Fail(w, err)
 			return
 		}
@@ -46,14 +49,16 @@ func (h *Handler) ListPlans(w http.ResponseWriter, r *http.Request) {
 }
 
 type planIn struct {
-	Code         string          `json:"code"`
-	Name         string          `json:"name"`
-	PriceMonthly int64           `json:"price_monthly"`
-	PriceYearly  int64           `json:"price_yearly"`
-	MaxOutlets   int             `json:"max_outlets"`
-	MaxUsers     int             `json:"max_users"`
-	Features     map[string]bool `json:"features"`
-	IsActive     *bool           `json:"is_active"`
+	Code             string          `json:"code"`
+	Name             string          `json:"name"`
+	PriceMonthly     int64           `json:"price_monthly"`
+	PriceYearly      int64           `json:"price_yearly"`
+	MaxOutlets       int             `json:"max_outlets"`
+	MaxUsers         int             `json:"max_users"`
+	ExtraUserMonthly int64           `json:"extra_user_monthly"`
+	ExtraUserYearly  int64           `json:"extra_user_yearly"`
+	Features         map[string]bool `json:"features"`
+	IsActive         *bool           `json:"is_active"`
 }
 
 var (
@@ -74,6 +79,8 @@ func (in *planIn) validate(needCode bool) string {
 		return "max outlets must be between 1 and 1000"
 	case in.MaxUsers < 1 || in.MaxUsers > 10000:
 		return "max users must be between 1 and 10000"
+	case in.ExtraUserMonthly < 0 || in.ExtraUserYearly < 0 || in.ExtraUserMonthly > 10000000 || in.ExtraUserYearly > 100000000:
+		return "the extra user price must be between 0 and a sensible maximum (0 = this plan does not sell extra users)"
 	case len(in.Features) > 40:
 		return "too many feature flags"
 	}
@@ -101,9 +108,9 @@ func (h *Handler) CreatePlan(w http.ResponseWriter, r *http.Request) {
 	active := in.IsActive == nil || *in.IsActive
 	var id string
 	err := h.DB.QueryRow(r.Context(), `
-		INSERT INTO plans (code, name, price_monthly, price_yearly, max_outlets, max_users, features, is_active)
-		VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8) RETURNING id::text`,
-		in.Code, in.Name, in.PriceMonthly, in.PriceYearly, in.MaxOutlets, in.MaxUsers, string(feat), active).Scan(&id)
+		INSERT INTO plans (code, name, price_monthly, price_yearly, max_outlets, max_users, extra_user_monthly, extra_user_yearly, features, is_active)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10) RETURNING id::text`,
+		in.Code, in.Name, in.PriceMonthly, in.PriceYearly, in.MaxOutlets, in.MaxUsers, in.ExtraUserMonthly, in.ExtraUserYearly, string(feat), active).Scan(&id)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -130,8 +137,9 @@ func (h *Handler) UpdatePlan(w http.ResponseWriter, r *http.Request) {
 	}
 	feat, _ := json.Marshal(in.Features)
 	tag, err := h.DB.Exec(r.Context(), `
-		UPDATE plans SET name=$2, price_monthly=$3, price_yearly=$4, max_outlets=$5, max_users=$6, features=$7::jsonb WHERE id::text=$1`,
-		id, in.Name, in.PriceMonthly, in.PriceYearly, in.MaxOutlets, in.MaxUsers, string(feat))
+		UPDATE plans SET name=$2, price_monthly=$3, price_yearly=$4, max_outlets=$5, max_users=$6,
+		       extra_user_monthly=$7, extra_user_yearly=$8, features=$9::jsonb WHERE id::text=$1`,
+		id, in.Name, in.PriceMonthly, in.PriceYearly, in.MaxOutlets, in.MaxUsers, in.ExtraUserMonthly, in.ExtraUserYearly, string(feat))
 	if err != nil {
 		httpx.Fail(w, err)
 		return

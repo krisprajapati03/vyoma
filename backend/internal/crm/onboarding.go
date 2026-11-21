@@ -49,7 +49,16 @@ func (h *Handler) Onboard(w http.ResponseWriter, r *http.Request) {
 	if in.BillingCycle == "" {
 		in.BillingCycle = "monthly"
 	}
+	if o.Code == "" {
+		o.Code = "MAIN"
+	}
+	if o.Name == "" && in.Brand.Name != "" {
+		o.Name = in.Brand.Name + " - Main"
+	}
 	switch {
+	case !httpx.IsUUID(in.LeadID):
+		// Rule: every restaurant starts from a lead, so the sales pipeline always matches the customer list.
+		bad(w, "pick the lead you are converting (add the lead first if it is not in the list)")
 	case in.Brand.Name == "" || tooLong(in.Brand.Name, 120):
 		bad(w, "enter the restaurant (brand) name")
 	case tooLong(in.Brand.LegalName, 160):
@@ -78,8 +87,6 @@ func (h *Handler) Onboard(w http.ResponseWriter, r *http.Request) {
 		bad(w, "trial days must be between 1 and 90")
 	case !oneOf(in.BillingCycle, "monthly", "yearly"):
 		bad(w, "billing cycle must be monthly or yearly")
-	case in.LeadID != "" && !httpx.IsUUID(in.LeadID):
-		bad(w, "invalid lead")
 	default:
 		h.doOnboard(w, r, &in)
 	}
@@ -119,17 +126,15 @@ func (h *Handler) doOnboard(w http.ResponseWriter, r *http.Request, in *onboardI
 		return
 	}
 	var leadName string
-	if in.LeadID != "" {
-		var linked bool
-		err := h.DB.QueryRow(ctx, `SELECT business_name, EXISTS (SELECT 1 FROM brands WHERE lead_id=leads.id) FROM leads WHERE id::text=$1`, in.LeadID).Scan(&leadName, &linked)
-		if err != nil {
-			bad(w, "the lead does not exist")
-			return
-		}
-		if linked {
-			conflict(w, "this lead was already converted to a restaurant")
-			return
-		}
+	var linked bool
+	err0 := h.DB.QueryRow(ctx, `SELECT business_name, EXISTS (SELECT 1 FROM brands WHERE lead_id=leads.id) FROM leads WHERE id::text=$1`, in.LeadID).Scan(&leadName, &linked)
+	if err0 != nil {
+		bad(w, "the lead does not exist")
+		return
+	}
+	if linked {
+		conflict(w, "this lead was already converted to a restaurant")
+		return
 	}
 
 	pw := tempPassword()
@@ -146,10 +151,7 @@ func (h *Handler) doOnboard(w http.ResponseWriter, r *http.Request, in *onboardI
 	}
 	defer tx.Rollback(ctx)
 
-	var leadArg any
-	if in.LeadID != "" {
-		leadArg = in.LeadID
-	}
+	leadArg := in.LeadID
 	var brandID, outletID, userID string
 	endsAt := time.Now().Add(time.Duration(in.TrialDays) * 24 * time.Hour)
 	steps := []func() error{
@@ -188,13 +190,15 @@ func (h *Handler) doOnboard(w http.ResponseWriter, r *http.Request, in *onboardI
 			return
 		}
 	}
-	if in.LeadID != "" {
-		leadForward(r, tx, brandID, "trial")
-		if _, err := tx.Exec(ctx, `INSERT INTO crm_lead_notes (lead_id, author_id, body) VALUES ($1::uuid,$2::uuid,$3)`,
-			in.LeadID, actor, "Converted to restaurant "+in.Brand.Name+" ("+itoa(in.TrialDays)+" day trial on "+planName+")"); err != nil {
-			httpx.Fail(w, err)
-			return
-		}
+	// the lead is now a customer on trial (a "lost" lead that comes back is revived too)
+	if _, err := tx.Exec(ctx, `UPDATE leads SET stage='trial' WHERE id::text=$1 AND stage<>'paid'`, in.LeadID); err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO crm_lead_notes (lead_id, author_id, body) VALUES ($1::uuid,$2::uuid,$3)`,
+		in.LeadID, actor, "Converted to restaurant "+in.Brand.Name+" ("+itoa(in.TrialDays)+" day trial on "+planName+")"); err != nil {
+		httpx.Fail(w, err)
+		return
 	}
 	if err := audit(ctx, tx, actor, "brand.onboard", "brand", brandID, map[string]any{
 		"brand": in.Brand.Name, "outlet": o.Name, "outlet_code": o.Code, "owner_email": in.Owner.Email,

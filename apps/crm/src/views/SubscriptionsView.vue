@@ -64,7 +64,7 @@ onMounted(load)
               <div v-if="!r.brand_active" class="small bold">Restaurant suspended</div>
             </div>
           </div>
-          <SubActions :brand-id="r.brand_id" :brand-name="r.brand" :sub-id="r.subscription_id || undefined" :status="r.status" :cycle="r.billing_cycle" :ends-at="r.ends_at" small @changed="load" />
+          <SubActions :brand-id="r.brand_id" :brand-name="r.brand" :sub-id="r.subscription_id || undefined" :status="r.status" :cycle="r.billing_cycle" :ends-at="r.ends_at" :extra-users="r.extra_users || 0" small @changed="load" />
         </div>
       </div>
     </div>

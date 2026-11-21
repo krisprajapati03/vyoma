@@ -52,6 +52,10 @@ func LoadPrincipal(ctx context.Context, db *pgxpool.Pool, userID string) (*Princ
 	if p.Perms, err = collect(ctx, db, `SELECT permission_code FROM role_permissions WHERE role_id::text=$1`, p.RoleID); err != nil {
 		return nil, err
 	}
+	// the plan decides which modules exist for this restaurant (a database hiccup never locks anyone out)
+	if feats, ferr := loadFeatures(ctx, db, p.BrandID); ferr == nil {
+		p.Perms = stripOffModules(p.Perms, feats)
+	}
 	// Owners see every outlet of the brand; everyone else only what is assigned.
 	if p.Role == "owner" {
 		p.Outlets, err = collect(ctx, db, `SELECT id::text FROM outlets WHERE brand_id::text=$1 AND status NOT IN ('closed','suspended') ORDER BY name`, p.BrandID)

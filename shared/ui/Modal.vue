@@ -26,7 +26,7 @@ onBeforeUnmount(() => { document.removeEventListener('keydown', onKey); document
 <style scoped>
 .overlay {
   position: fixed; inset: 0; z-index: 60; background: var(--c-overlay);
-  display: grid; place-items: center; padding: 16px;
+  display: grid; place-items: center; grid-template-columns: minmax(0, 1fr); padding: 16px;
 }
 .sheet { width: min(520px, 100%); max-height: calc(100dvh - 32px); display: flex; flex-direction: column; box-shadow: 0 10px 40px var(--c-shadow); }
 .sheet.wide { width: min(760px, 100%); }

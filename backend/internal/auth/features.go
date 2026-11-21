@@ -57,6 +57,46 @@ func loadFeatures(ctx context.Context, db *pgxpool.Pool, brandID string) (map[st
 	return feats, nil
 }
 
+// ModulePerms maps each sellable module (a plan flag) to the permissions it unlocks. When the restaurant's plan
+// switches a module off, those permissions are removed from every staff member of that restaurant, so the menu
+// entry disappears in the apps AND the server refuses the routes. Everything not listed here (orders, KOT,
+// kitchen, bills and payments, discounts, menu, tables, shifts, outlet settings) is the always-included core.
+var ModulePerms = map[string][]string{
+	"staff_mgmt":  {"staff.manage", "role.manage"},
+	"hr":          {"hr.manage"},
+	"payroll":     {"salary.manage"},
+	"expenses":    {"expense.manage"},
+	"inventory":   {"inventory.manage"},
+	"reports":     {"report.view"},
+	"qr_ordering": {"qr.approve"},
+}
+
+// stripOffModules drops the permissions of modules the plan does not include. A module the plan does not
+// mention stays on (old plans keep working until someone edits them).
+func stripOffModules(perms []string, feats map[string]bool) []string {
+	if feats["*"] {
+		return perms
+	}
+	off := map[string]bool{}
+	for mod, codes := range ModulePerms {
+		if on, mentioned := feats[mod]; mentioned && !on {
+			for _, c := range codes {
+				off[c] = true
+			}
+		}
+	}
+	if len(off) == 0 {
+		return perms
+	}
+	out := make([]string, 0, len(perms))
+	for _, p := range perms {
+		if !off[p] {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // FeatureOn says whether the brand's plan includes the feature. A feature the plan does not mention is allowed.
 func FeatureOn(ctx context.Context, db *pgxpool.Pool, brandID, code string) bool {
 	feats, err := loadFeatures(ctx, db, brandID)

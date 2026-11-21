@@ -3,6 +3,7 @@ package crm
 import (
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/crew/online-pos/backend/internal/httpx"
@@ -37,10 +38,47 @@ func nextInvoiceNo(r *http.Request, q querier) (string, error) {
 // createInvoice writes the invoice with two separate lines: the SaaS fee and GST at 18%.
 // subID may be empty (one-off invoice). applied=true means the paid period is already on the subscription.
 func createInvoice(r *http.Request, q querier, actor, brandID, subID, desc string, subtotal int64, applied bool) (string, string, error) {
+	return createInvoiceLines(r, q, actor, brandID, subID, desc, []feeLine{{desc, subtotal}}, applied)
+}
+
+// feeLine is one charge on an invoice (GST is added once on the total).
+type feeLine struct {
+	Desc   string
+	Amount int64
+}
+
+// subscriptionLines builds the charges for one billing cycle of a subscription: the plan fee, plus one line
+// for the extra users the restaurant bought. extraEach is the price of one extra user for this cycle.
+func subscriptionLines(planName, cycle string, planPrice int64, extras int, extraEach int64, what string) []feeLine {
+	lines := []feeLine{{planName + " plan, " + cycle + " " + what, planPrice}}
+	if extras > 0 && extraEach > 0 {
+		lines = append(lines, feeLine{itoa(extras) + " extra user(s) x " + rupees(extraEach), int64(extras) * extraEach})
+	}
+	return lines
+}
+
+func sumLines(lines []feeLine) int64 {
+	var t int64
+	for _, l := range lines {
+		t += l.Amount
+	}
+	return t
+}
+
+func joinDesc(lines []feeLine) string {
+	d := make([]string, len(lines))
+	for i, l := range lines {
+		d[i] = l.Desc
+	}
+	return strings.Join(d, " + ")
+}
+
+func createInvoiceLines(r *http.Request, q querier, actor, brandID, subID, desc string, lines []feeLine, applied bool) (string, string, error) {
 	no, err := nextInvoiceNo(r, q)
 	if err != nil {
 		return "", "", err
 	}
+	subtotal := sumLines(lines)
 	tax := gstOf(subtotal, gstBP)
 	var sub any
 	if subID != "" {
@@ -54,8 +92,14 @@ func createInvoice(r *http.Request, q querier, actor, brandID, subID, desc strin
 	if err != nil {
 		return "", "", err
 	}
-	if _, err = q.Exec(r.Context(), `INSERT INTO crm_invoice_lines (invoice_id, position, description, kind, amount) VALUES
-		($1::uuid,1,$2,'fee',$3), ($1::uuid,2,'GST @ 18%','tax',$4)`, id, desc, subtotal, tax); err != nil {
+	for i, l := range lines {
+		if _, err = q.Exec(r.Context(), `INSERT INTO crm_invoice_lines (invoice_id, position, description, kind, amount) VALUES ($1::uuid,$2,$3,'fee',$4)`,
+			id, i+1, l.Desc, l.Amount); err != nil {
+			return "", "", err
+		}
+	}
+	if _, err = q.Exec(r.Context(), `INSERT INTO crm_invoice_lines (invoice_id, position, description, kind, amount) VALUES ($1::uuid,$2,'GST @ 18%','tax',$3)`,
+		id, len(lines)+1, tax); err != nil {
 		return "", "", err
 	}
 	if err = audit(r.Context(), q, actor, "invoice.create", "invoice", id, map[string]any{"invoice_no": no, "brand_id": brandID, "total": subtotal + tax}); err != nil {
@@ -256,17 +300,20 @@ func (h *Handler) CreateInvoice(w http.ResponseWriter, r *http.Request) {
 	brandID := in.BrandID
 	desc, amount := in.Description, in.Amount
 	applied := true // one-off invoices never touch a subscription
+	var subLinesOut []feeLine
 	if in.SubscriptionID != "" {
 		if !httpx.IsUUID(in.SubscriptionID) {
 			bad(w, "invalid subscription")
 			return
 		}
 		var planName, cycle string
-		var price int64
+		var price, extraEach int64
+		var extras int
 		var status string
 		err := h.DB.QueryRow(ctx, `
-			SELECT s.brand_id::text, p.name, s.billing_cycle, CASE WHEN s.billing_cycle='yearly' THEN p.price_yearly ELSE p.price_monthly END, s.status
-			FROM subscriptions s JOIN plans p ON p.id=s.plan_id WHERE s.id::text=$1`, in.SubscriptionID).Scan(&brandID, &planName, &cycle, &price, &status)
+			SELECT s.brand_id::text, p.name, s.billing_cycle, CASE WHEN s.billing_cycle='yearly' THEN p.price_yearly ELSE p.price_monthly END,
+			       CASE WHEN s.billing_cycle='yearly' THEN p.extra_user_yearly ELSE p.extra_user_monthly END, s.extra_users, s.status
+			FROM subscriptions s JOIN plans p ON p.id=s.plan_id WHERE s.id::text=$1`, in.SubscriptionID).Scan(&brandID, &planName, &cycle, &price, &extraEach, &extras, &status)
 		if err != nil {
 			bad(w, "the subscription does not exist")
 			return
@@ -275,11 +322,17 @@ func (h *Handler) CreateInvoice(w http.ResponseWriter, r *http.Request) {
 			conflict(w, "this subscription is cancelled")
 			return
 		}
-		if desc == "" {
-			desc = planName + " plan, " + cycle + " subscription"
-		}
-		if amount == 0 {
-			amount = price
+		// the normal invoice covers the plan AND the extra users; a typed description or amount replaces that
+		if desc == "" && amount == 0 {
+			subLinesOut = subscriptionLines(planName, cycle, price, extras, extraEach, "subscription")
+			desc, amount = joinDesc(subLinesOut), sumLines(subLinesOut)
+		} else {
+			if desc == "" {
+				desc = planName + " plan, " + cycle + " subscription"
+			}
+			if amount == 0 {
+				amount = price
+			}
 		}
 		applied = false // paying it adds one billing cycle
 	}
@@ -306,7 +359,11 @@ func (h *Handler) CreateInvoice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(ctx)
-	id, no, err := createInvoice(r, tx, actorOf(r).ID, brandID, in.SubscriptionID, desc, amount, applied)
+	lines := subLinesOut
+	if lines == nil {
+		lines = []feeLine{{desc, amount}}
+	}
+	id, no, err := createInvoiceLines(r, tx, actorOf(r).ID, brandID, in.SubscriptionID, desc, lines, applied)
 	if err != nil {
 		httpx.Fail(w, err)
 		return

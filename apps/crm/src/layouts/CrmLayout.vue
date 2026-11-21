@@ -31,6 +31,15 @@ const links = computed(() => nav.filter((n) => auth.can(n.perm)))
 const isActive = (l) => (l.exact ? route.path === l.to : route.path === l.to || route.path.startsWith(l.to + '/'))
 watch(() => route.path, () => { open.value = false })
 
+// One Back button for every inner page: detail pages, and lists opened for one restaurant (?brand=).
+// It goes to the page you came from (restaurant -> invoice -> Back = restaurant). If the page was opened
+// directly (no history), it goes to a sensible parent instead.
+const backTo = computed(() => route.meta.back || (route.query.brand ? '/brands/' + route.query.brand : ''))
+function goBack() {
+  if (window.history.state?.back) router.back()
+  else router.push(backTo.value)
+}
+
 const toggleTheme = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark')
 async function logout() { await auth.logout(); router.replace('/login') }
 
@@ -66,7 +75,10 @@ async function changePassword() {
           <router-link :to="l.to" class="nav" :class="{ on: isActive(l) }">{{ l.label }}</router-link>
         </template>
       </aside>
-      <main class="main"><router-view :key="route.fullPath" /></main>
+      <main class="main">
+        <div v-if="backTo" class="backbar noprint"><button class="btn btn-outline btn-sm" @click="goBack">← Back</button></div>
+        <router-view :key="route.fullPath" />
+      </main>
     </div>
 
     <Modal v-if="pw" title="Change my password" @close="pw = null">
@@ -101,6 +113,8 @@ async function changePassword() {
 .nav.on { background: var(--c-active); color: var(--c-on-active); }
 .main { flex: 1; min-width: 0; overflow: auto; padding-bottom: env(safe-area-inset-bottom); }
 .scrim { display: none; }
+.backbar { padding: 12px 16px 0; }
+@media print { .backbar { display: none !important; } }
 
 @media (max-width: 860px) {
   .burger { display: inline-flex; }

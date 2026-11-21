@@ -83,6 +83,7 @@ matrix "GET subscriptions"    GET /crm/subscriptions "" y y y y
 matrix "assign subscription"  POST /crm/brands/$Z/subscriptions '{}' y y n y
 matrix "renew subscription"   POST /crm/subscriptions/$Z/renew '{}' y n n y
 matrix "extend subscription"  POST /crm/subscriptions/$Z/extend '{}' y n y y
+matrix "extra users"          POST /crm/subscriptions/$Z/extra-users '{}' y n n y
 matrix "cancel subscription"  POST /crm/subscriptions/$Z/cancel '{}' y n n y
 matrix "change plan"          POST /crm/subscriptions/$Z/change-plan '{}' y n n y
 matrix "GET invoices"         GET /crm/invoices ""   y n n y
@@ -106,7 +107,10 @@ expect "duplicate plan code refused" 409 $ADMIN POST /crm/plans "{\"code\":\"$PC
 expect "bad plan refused" 400 $ADMIN POST /crm/plans '{"code":"X","name":"","max_outlets":0,"max_users":0}'
 expect "update plan" 200 $ADMIN PUT /crm/plans/$PLAN '{"name":"Test Plan 2","price_monthly":12000,"price_yearly":120000,"max_outlets":2,"max_users":5,"features":{"qr_ordering":true,"inventory":true}}'
 expect "deactivate plan" 200 $ADMIN POST /crm/plans/$PLAN/active '{"is_active":false}'
-expect "sales cannot onboard on a deactivated plan" 400 $SALES POST /crm/onboarding "{\"brand\":{\"name\":\"Zed\"},\"outlet\":{\"name\":\"Zed Main\",\"code\":\"MAIN\",\"city\":\"Pune\",\"state_code\":\"27\"},\"owner\":{\"name\":\"Zed\",\"email\":\"zed.$RUN@x.com\",\"phone\":\"9876543210\"},\"plan_id\":\"$PLAN\"}"
+expect "lead for the deactivated-plan test" 201 $SALES POST /crm/leads "{\"business_name\":\"Zed $RUN\",\"contact_name\":\"Zed\",\"phone\":\"9876543210\"}"
+ZLEAD=$(field id)
+expect "onboarding without a lead is refused" 400 $SALES POST /crm/onboarding "{\"brand\":{\"name\":\"Zed\"},\"outlet\":{\"city\":\"Pune\",\"state_code\":\"27\"},\"owner\":{\"name\":\"Zed\",\"email\":\"zed.$RUN@x.com\",\"phone\":\"9876543210\"},\"plan_id\":\"$STARTER\"}"
+expect "sales cannot onboard on a deactivated plan" 400 $SALES POST /crm/onboarding "{\"lead_id\":\"$ZLEAD\",\"brand\":{\"name\":\"Zed\"},\"outlet\":{\"name\":\"Zed Main\",\"code\":\"MAIN\",\"city\":\"Pune\",\"state_code\":\"27\"},\"owner\":{\"name\":\"Zed\",\"email\":\"zed.$RUN@x.com\",\"phone\":\"9876543210\"},\"plan_id\":\"$PLAN\"}"
 expect "reactivate plan" 200 $ADMIN POST /crm/plans/$PLAN/active '{"is_active":true}'
 
 echo "== leads (sales) =="
@@ -124,7 +128,7 @@ has "Asked for a quote" && ok "note stored" || bad "note stored"
 echo "== onboarding: brand + outlet + owner + trial in one transaction =="
 OEMAIL="owner.$RUN@x.com"
 ONB="{\"lead_id\":\"$LEAD\",\"brand\":{\"name\":\"Spice Route $RUN\"},\"outlet\":{\"name\":\"Spice Route Main\",\"code\":\"main\",\"city\":\"Pune\",\"state_code\":\"27\"},\"owner\":{\"name\":\"Ravi Owner\",\"email\":\"$OEMAIL\",\"phone\":\"9876543210\"},\"plan_id\":\"$STARTER\",\"trial_days\":10}"
-expect "validation: bad state code" 400 $SALES POST /crm/onboarding "{\"brand\":{\"name\":\"B\"},\"outlet\":{\"name\":\"O\",\"code\":\"MAIN\",\"city\":\"C\",\"state_code\":\"MH\"},\"owner\":{\"name\":\"N\",\"email\":\"a@b.co\",\"phone\":\"9876543210\"},\"plan_id\":\"$STARTER\"}"
+expect "validation: bad state code" 400 $SALES POST /crm/onboarding "{\"lead_id\":\"$LEAD\",\"brand\":{\"name\":\"B\"},\"outlet\":{\"name\":\"O\",\"code\":\"MAIN\",\"city\":\"C\",\"state_code\":\"MH\"},\"owner\":{\"name\":\"N\",\"email\":\"a@b.co\",\"phone\":\"9876543210\"},\"plan_id\":\"$STARTER\"}"
 expect "onboard restaurant" 201 $SALES POST /crm/onboarding "$ONB"
 BRAND=$(field brand_id); OUTLET=$(field outlet_id); OWNPW=$(field temp_password)
 [ ${#OWNPW} -ge 12 ] && ok "temporary password returned once" || bad "temporary password"
@@ -138,6 +142,33 @@ call $ADMIN GET /crm/brands/$BRAND
 has '"code":"MAIN"' && ok "outlet code upper-cased" || bad "outlet code"
 has '"sub_status":"trial"' && ok "brand is on trial" || bad "brand trial status"
 has '"owner":1' && ok "owner counted in staff" || bad "staff counts"
+
+echo "== setup progress + dashboard attention (read from the restaurant's real data) =="
+expect "activation of a new restaurant" 200 $SALES GET /crm/brands/$BRAND/activation
+check "5 setup steps" 5 "$(grep -o '"key"' "$OUT" | wc -l | tr -d ' ')"
+has '"done":1' && ok "owner signed in counts as done" || bad "owner sign in step"
+has '"complete":false' && ok "setup is not complete yet" || bad "complete flag"
+expect "activation of unknown restaurant" 404 $SALES GET /crm/brands/$Z/activation
+expect "support may read activation" 200 $SUPPORT GET /crm/brands/$BRAND/activation
+expect "finance may not read activation" 403 $FINANCE GET /crm/brands/$BRAND/activation
+echo "== tenant overview: plan, billing, modules, role access =="
+expect "overview of the new tenant" 200 $SALES GET /crm/brands/$BRAND/overview
+has '"state":"ok"' && ok "trial tenant can use the POS" || bad "access state ok"
+has '"state":"trial_no_invoice"' && ok "billing says trial and no invoice yet" || bad "billing state"
+has '"key":"qr_ordering","label":"QR table ordering","on":false' && ok "Starter plan has QR ordering off" || bad "qr_ordering module off"
+has '"key":"inventory","label":"Inventory and stock","on":false' && ok "Starter plan has inventory off" || bad "inventory module off"
+has '"code":"cashier","name":"[^"]*","app":"POS app"' && ok "cashier signs in to the POS app" || bad "cashier app"
+has '"code":"manager","name":"[^"]*","app":"Admin app"' && ok "manager signs in to the Admin app" || bad "manager app"
+has '"code":"inventory.manage","label":"[^"]*","blocked":true' && ok "inventory permission shown as blocked by the plan" || bad "blocked permission"
+expect "overview of unknown tenant" 404 $SALES GET /crm/brands/$Z/overview
+expect "finance may not open the overview" 403 $FINANCE GET /crm/brands/$BRAND/overview
+expect "dashboard (super admin)" 200 $ADMIN GET /crm/dashboard
+has '"attention":\[' && ok "dashboard lists what needs attention" || bad "dashboard attention"
+has '"journey":{' && ok "dashboard has the customer journey" || bad "dashboard journey"
+has '"activity":\[' && ok "dashboard has recent activity" || bad "dashboard activity"
+has '"setting_up":' && ok "journey counts setting-up restaurants" || bad "journey setting_up"
+expect "dashboard (sales)" 200 $SALES GET /crm/dashboard
+has '"activity"' && bad "sales must not see the activity feed" || ok "sales does not get the audit-based activity feed"
 
 echo "== subscriptions =="
 expect "sales cannot start a PAID subscription" 403 $SALES POST /crm/brands/$BRAND/subscriptions "{\"plan_id\":\"$STARTER\",\"status\":\"active\"}"
@@ -196,6 +227,35 @@ expect "suspend outlet" 200 $ADMIN POST /crm/outlets/$OUT2/status '{"status":"su
 call $SUPPORT GET /crm/brands/$BRAND; has '"status":"suspended"' && ok "support sees outlet suspended" || bad "outlet suspended"
 expect "downgrade blocked while 2 outlets are open" 409 $FINANCE POST /crm/subscriptions/$(curl -s $B/api/crm/brands/$BRAND/subscriptions -H "Authorization: Bearer $ADMIN" | sed -E 's/^\[\{"id":"([^"]+)".*/\1/')/change-plan "{\"plan_id\":\"$STARTER\"}"
 expect "activate outlet" 200 $ADMIN POST /crm/outlets/$OUT2/status '{"status":"active"}'
+
+echo "== extra users: sold per user on top of the plan, charged =="
+cursub() { curl -s $B/api/crm/brands/$BRAND/subscriptions -H "Authorization: Bearer $ADMIN" | sed -E 's/^\[\{"id":"([^"]+)".*/\1/'; }
+SUBNOW=$(cursub)
+expect "a plan with no extra user price refuses extra users" 409 $FINANCE POST /crm/subscriptions/$SUBNOW/extra-users '{"extra_users":2}'
+expect "set the extra user price on the test plan (Rs 50/user/month)" 200 $ADMIN PUT /crm/plans/$PLAN '{"name":"Test Plan 2","price_monthly":12000,"price_yearly":120000,"max_outlets":2,"max_users":5,"extra_user_monthly":5000,"extra_user_yearly":50000,"features":{"qr_ordering":true,"inventory":true}}'
+expect "move the restaurant to that plan" 200 $FINANCE POST /crm/subscriptions/$SUBNOW/change-plan "{\"plan_id\":\"$PLAN\"}"
+SUBNOW=$(cursub)
+expect "preview 3 extra users" 200 $FINANCE POST /crm/subscriptions/$SUBNOW/extra-users '{"extra_users":3,"preview":true}'
+has '"charge":15000' && has '"total":17700' && ok "preview: Rs 150 + 18% GST = Rs 177" || bad "preview amount"
+call $ADMIN GET /crm/brands/$BRAND/overview
+has '"extra":0' && ok "preview saved nothing" || bad "preview must not save"
+expect "extra users above 1000 refused" 400 $FINANCE POST /crm/subscriptions/$SUBNOW/extra-users '{"extra_users":1001}'
+expect "buy 3 extra users" 200 $FINANCE POST /crm/subscriptions/$SUBNOW/extra-users '{"extra_users":3}'
+has '"invoice_id":"[0-9a-f-]\{36\}"' && ok "an invoice is created for the new users" || bad "extra users invoice"
+XINV=$(field invoice_id)
+call $FINANCE GET /crm/invoices/$XINV
+has 'extra user(s)' && has '"total":17700' && ok "invoice shows the extra users and GST" || bad "extra users invoice lines"
+call $ADMIN GET /crm/brands/$BRAND/overview
+has '"extra":3' && has '"allowed":8' && has '"included":5' && ok "limit is now 5 + 3 = 8" || bad "seats after buying"
+expect "same number again refused" 400 $FINANCE POST /crm/subscriptions/$SUBNOW/extra-users '{"extra_users":3}'
+expect "sales cannot sell extra users" 403 $SALES POST /crm/subscriptions/$SUBNOW/extra-users '{"extra_users":4}'
+expect "support cannot sell extra users" 403 $SUPPORT POST /crm/subscriptions/$SUBNOW/extra-users '{"extra_users":4}'
+expect "lower to 2 extra users" 200 $FINANCE POST /crm/subscriptions/$SUBNOW/extra-users '{"extra_users":2}'
+has '"charge":0' && ok "lowering charges nothing" || bad "lowering charge"
+expect "renew with invoice carries the extra users" 200 $FINANCE POST /crm/subscriptions/$SUBNOW/renew '{"invoice":true}'
+RINV=$(field invoice_id)
+call $FINANCE GET /crm/invoices/$RINV
+has '2 extra user(s) x' && has '"total":25960' && ok "renewal = plan 120 + 2 x 50 = 220 + GST = Rs 259.60" || bad "renewal invoice"
 
 echo "== support: reset a restaurant user's password and PIN =="
 call $SUPPORT GET /crm/brands/$BRAND/users

@@ -64,6 +64,7 @@ function beforeLogout() {
   .top { flex-wrap: nowrap; gap: 4px; padding: 6px 8px; min-height: 48px; overflow: visible; }
   .brand { font-size: 15px; margin-right: 0; flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .spacer { min-width: 0; }
+  .top :deep(.hc) { flex-shrink: 1; min-width: 0; }
   .lbl-long { display: none; }
   .lbl-short { display: inline; }
   .top :deep(.btn-sm) { padding-left: 8px; padding-right: 8px; white-space: nowrap; font-size: 13px; }

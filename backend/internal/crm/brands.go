@@ -82,12 +82,13 @@ type subRow struct {
 	Price        int64     `json:"price"` // paise for one billing cycle, before GST
 	CreatedBy    string    `json:"created_by"`
 	CreatedAt    time.Time `json:"created_at"`
+	ExtraUsers   int       `json:"extra_users"`
 }
 
 const subSelect = `
 	SELECT s.id::text, s.brand_id::text, b.name, s.plan_id::text, p.name, ` + effStatus + `, s.billing_cycle, s.starts_at, s.ends_at,
 	       CASE WHEN s.billing_cycle='yearly' THEN p.price_yearly ELSE p.price_monthly END,
-	       COALESCE(cu.name,''), s.created_at
+	       COALESCE(cu.name,''), s.created_at, s.extra_users
 	FROM subscriptions s JOIN plans p ON p.id=s.plan_id JOIN brands b ON b.id=s.brand_id
 	LEFT JOIN crm_users cu ON cu.id=s.created_by`
 
@@ -96,7 +97,7 @@ type rowScanner interface{ Scan(...any) error }
 func scanSub(row rowScanner) (subRow, error) {
 	var s subRow
 	err := row.Scan(&s.ID, &s.BrandID, &s.Brand, &s.PlanID, &s.Plan, &s.Status, &s.BillingCycle, &s.StartsAt, &s.EndsAt,
-		&s.Price, &s.CreatedBy, &s.CreatedAt)
+		&s.Price, &s.CreatedBy, &s.CreatedAt, &s.ExtraUsers)
 	s.DaysLeft = int(time.Until(s.EndsAt).Hours() / 24)
 	if time.Until(s.EndsAt) > 0 {
 		s.DaysLeft = int(time.Until(s.EndsAt).Hours()/24 + 0.999)

@@ -63,7 +63,11 @@ async function logout() {
 
 <style scoped>
 .hc { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
-@media (max-width: 600px) { .hc { flex-wrap: nowrap; gap: 4px; white-space: nowrap; } .outlet { max-width: 110px; } }
+/* phone: the bar must never be wider than the screen - the outlet picker is the part that shrinks (and cuts its name) */
+@media (max-width: 600px) {
+  .hc { flex-wrap: nowrap; gap: 4px; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
+  .outlet { flex: 1 1 0; min-width: 56px; max-width: 130px; padding: 2px 4px; font-size: 13px; text-overflow: ellipsis; }
+}
 .outlet { width: auto; max-width: 200px; min-height: 32px; padding: 4px 8px; font-size: 14px; }
 .who { white-space: nowrap; }
 .themebtn { width: 34px; min-width: 34px; height: 34px; min-height: 34px; padding: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 17px; line-height: 1; }

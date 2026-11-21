@@ -2,7 +2,16 @@
 import { ref, computed, onMounted } from 'vue'
 import { api } from '@shared/api/client'
 import { formatINR } from '@shared/api/money'
-import { fmtDate, label, STAGES, daysText } from '@/lib/format'
+import { fmtDate, fmtDateTime, label, STAGES, daysText } from '@/lib/format'
+
+const KIND = { lead: 'Lead', setup: 'Setup', trial: 'Trial', expired: 'Plan', invoice: 'Money', ticket: 'Support' }
+const JOURNEY = [
+  ['setting_up', 'Setting up', 'On trial, setup not finished'],
+  ['trying', 'Using the trial', 'Set up, taking orders'],
+  ['paying', 'Paying', 'Active plan'],
+  ['expired', 'Expired', 'Plan ran out'],
+  ['no_plan', 'No plan', 'Needs a plan'],
+]
 
 const d = ref(null)
 const loading = ref(true)
@@ -33,6 +42,34 @@ const leadTotal = computed(() => STAGES.reduce((a, s) => a + (d.value?.leads_by_
     </div>
 
     <template v-else-if="d">
+      <!-- 1. what needs a human RIGHT NOW -->
+      <div v-if="d.attention" class="card">
+        <div class="list-head">Needs attention ({{ d.attention.length }})</div>
+        <p v-if="!d.attention.length" class="empty">All clear. Nothing is waiting for you.</p>
+        <div v-else class="list">
+          <router-link v-for="(a, i) in d.attention" :key="i" :to="a.link" class="list-row rowlink">
+            <span class="badge" :class="{ solid: a.severity === 'high' }">{{ KIND[a.kind] || a.kind }}</span>
+            <div class="grow">
+              <div class="title">{{ a.title }}</div>
+              <div class="small muted">{{ a.detail }}</div>
+            </div>
+            <span class="small faint">›</span>
+          </router-link>
+        </div>
+      </div>
+
+      <!-- 2. where every customer is on the journey -->
+      <div v-if="d.journey" class="card pad stack">
+        <h3>Customer journey</h3>
+        <div class="subs">
+          <div v-for="j in JOURNEY" :key="j[0]" class="sub">
+            <strong class="mid">{{ d.journey[j[0]] || 0 }}</strong>
+            <span class="muted small">{{ j[1] }}</span>
+            <span class="faint small">{{ j[2] }}</span>
+          </div>
+        </div>
+      </div>
+
       <div class="stats">
         <div v-if="d.mrr !== undefined" class="card pad stat">
           <span class="muted small">Monthly recurring revenue</span>
@@ -74,6 +111,19 @@ const leadTotal = computed(() => STAGES.reduce((a, s) => a + (d.value?.leads_by_
             <div class="bar"><span :style="{ width: ((d.leads_by_stage[s] || 0) / maxStage) * 100 + '%' }" /></div>
             <strong class="bar-n">{{ d.leads_by_stage[s] || 0 }}</strong>
           </div>
+        </div>
+      </div>
+
+      <div v-if="d.activity" class="card">
+        <div class="list-head">Recent activity</div>
+        <p v-if="!d.activity.length" class="empty">Nothing has happened yet.</p>
+        <div v-else class="list">
+          <component :is="a.link ? 'router-link' : 'div'" v-for="(a, i) in d.activity" :key="i" :to="a.link || undefined" class="list-row rowlink">
+            <div class="grow">
+              <div class="title"><b>{{ a.actor }}</b> {{ a.text }}</div>
+            </div>
+            <span class="small muted">{{ fmtDateTime(a.at) }}</span>
+          </component>
         </div>
       </div>
 

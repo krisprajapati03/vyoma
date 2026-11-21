@@ -86,8 +86,8 @@ const method = (m) => ({ cash: 'Cash', upi: 'UPI', card: 'Card', other: 'Other' 
 </template>
 
 <style scoped>
-.overlay { position: fixed; inset: 0; background: var(--c-overlay); display: grid; place-items: center; z-index: 80; padding: 12px; }
-.dialog { background: var(--c-surface); border-radius: 12px; max-height: 94dvh; display: flex; flex-direction: column; width: min(420px, 100%); }
+.overlay { position: fixed; inset: 0; background: var(--c-overlay); display: grid; place-items: center; grid-template-columns: minmax(0, 1fr); z-index: 80; padding: 12px; }
+.dialog { background: var(--c-surface); border-radius: 12px; max-height: 94dvh; display: flex; flex-direction: column; width: min(420px, 100%); min-width: 0; }
 .bar { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--c-border); }
 .scroll { overflow: auto; padding: 16px; background: var(--c-bg); display: flex; justify-content: center; }
 

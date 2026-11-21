@@ -28,7 +28,9 @@ GROWTH=$(node -e "const p=JSON.parse(require('fs').readFileSync('$OUT','utf8'));
 
 echo "== a new restaurant on the Starter plan =="
 EMAIL="plans.$RUN@x.com"
-call $CRM POST /crm/onboarding "{\"brand\":{\"name\":\"Plan Test $RUN\"},\"outlet\":{\"name\":\"Plan Main\",\"code\":\"MAIN\",\"city\":\"Pune\",\"state_code\":\"27\"},\"owner\":{\"name\":\"Plan Owner\",\"email\":\"$EMAIL\",\"phone\":\"9876543210\"},\"plan_id\":\"$STARTER\",\"trial_days\":10}"
+call $CRM POST /crm/leads "{\"business_name\":\"Plan Test $RUN\",\"contact_name\":\"Plan Owner\",\"phone\":\"9876543210\"}"
+PLEAD=$(jget id)
+call $CRM POST /crm/onboarding "{\"lead_id\":\"$PLEAD\",\"brand\":{\"name\":\"Plan Test $RUN\"},\"outlet\":{\"name\":\"Plan Main\",\"code\":\"MAIN\",\"city\":\"Pune\",\"state_code\":\"27\"},\"owner\":{\"name\":\"Plan Owner\",\"email\":\"$EMAIL\",\"phone\":\"9876543210\"},\"plan_id\":\"$STARTER\",\"trial_days\":10}"
 BRAND=$(jget brand_id); PW=$(jget temp_password)
 login() { curl -s -X POST $B/api/auth/login -H "$J" -d "{\"email\":\"$EMAIL\",\"password\":\"$PW\",\"app\":\"admin\"}"; }
 TOK=$(login | sed -E 's/.*"access_token":"([^"]+)".*/\1/')
@@ -48,6 +50,44 @@ expect "finance/admin changes the plan" 200 $CRM POST /crm/subscriptions/$SUB/ch
 sleep 11
 expect "inventory now works" 200 $TOK GET /stock/materials "" $OUTLET
 expect "QR ordering can be switched on" 204 $TOK PUT /outlet "$BODY" $OUTLET
+
+echo "== modules: a plan that only has billing =="
+ALLOFF='{"staff_mgmt":false,"hr":false,"payroll":false,"expenses":false,"inventory":false,"reports":false,"qr_ordering":false}'
+call $CRM POST /crm/plans "{\"code\":\"bill$RUN\",\"name\":\"Billing only $RUN\",\"price_monthly\":10000,\"price_yearly\":100000,\"max_outlets\":3,\"max_users\":15,\"features\":$ALLOFF}"
+BILLONLY=$(jget id)
+call $CRM GET /crm/brands/$BRAND/subscriptions; SUB=$(node -e "console.log(JSON.parse(require('fs').readFileSync('$OUT','utf8')).find(x=>x.status!=='cancelled').id)")
+expect "move the restaurant to the billing-only plan" 200 $CRM POST /crm/subscriptions/$SUB/change-plan "{\"plan_id\":\"$BILLONLY\"}"
+sleep 11
+expect "core billing/menu still works" 200 $TOK GET /categories "" $OUTLET
+expect "staff management is blocked" 403 $TOK GET /users "" $OUTLET
+expect "expenses are blocked" 403 $TOK GET /expenses "" $OUTLET
+expect "employees are blocked" 403 $TOK GET /employees "" $OUTLET
+expect "payroll is blocked" 403 $TOK GET /payroll "" $OUTLET
+call $TOK GET /me "" $OUTLET
+node -e "const p=JSON.parse(require('fs').readFileSync('$OUT','utf8')).perms;const bad=['staff.manage','hr.manage','salary.manage','expense.manage','inventory.manage','report.view','qr.approve'].filter(x=>p.includes(x));process.exit(bad.length===0&&p.includes('order.void')&&p.includes('menu.manage')?0:1)" && ok "/me lists no module permission, only billing ones (so the menus disappear)" || { bad "/me still lists module permissions"; node -e "console.log('  FAIL   perms:',JSON.parse(require('fs').readFileSync('$OUT','utf8')).perms.join(' '))"; }
+call $CRM GET /crm/brands/$BRAND/overview
+grep -q '"key":"payroll","label":"Payroll and salary","on":false' $OUT && ok "CRM overview shows payroll as off" || bad "overview payroll"
+echo "== modules: add staff + payroll to the plan =="
+call $CRM GET /crm/plans
+node -e "
+const p=JSON.parse(require('fs').readFileSync('$OUT','utf8')).find(x=>x.id==='$BILLONLY');
+p.features.staff_mgmt=true;p.features.payroll=true;
+console.log(JSON.stringify({name:p.name,price_monthly:p.price_monthly,price_yearly:p.price_yearly,max_outlets:p.max_outlets,max_users:p.max_users,extra_user_monthly:0,extra_user_yearly:0,features:p.features}))" > .pc_plan
+expect "edit the plan: staff and payroll on" 200 $CRM PUT /crm/plans/$BILLONLY "$(cat .pc_plan)"
+rm -f .pc_plan
+sleep 11
+expect "staff management works now" 200 $TOK GET /users "" $OUTLET
+CODE=$(curl -s -o $OUT -w "%{http_code}" "$B/api/payroll" -H "Authorization: Bearer $TOK" -H "X-Outlet-ID: $OUTLET")
+[ "$CODE" != "403" ] && ok "payroll is allowed now ($CODE)" || bad "payroll should be allowed"
+expect "expenses stay blocked" 403 $TOK GET /expenses "" $OUTLET
+
+echo "== module price list =="
+expect "module catalog" 200 $CRM GET /crm/modules
+grep -q '"key":"core"' $OUT && grep -q '"key":"payroll"' $OUT && ok "catalog lists core and payroll" || bad "module catalog"
+expect "set the payroll price" 200 $CRM PUT /crm/modules/payroll/price '{"price_monthly":9900,"price_yearly":99000}'
+expect "unknown module" 404 $CRM PUT /crm/modules/nothing/price '{"price_monthly":1,"price_yearly":1}'
+expect "negative price refused" 400 $CRM PUT /crm/modules/payroll/price '{"price_monthly":-1,"price_yearly":1}'
+call $CRM GET /crm/modules; grep -q '"key":"payroll"[^}]*"price_monthly":9900' $OUT && ok "payroll price saved" || bad "payroll price saved"
 
 echo "== expiry =="
 sql "update subscriptions set ends_at = now() - interval '1 day' where brand_id='$BRAND'"
