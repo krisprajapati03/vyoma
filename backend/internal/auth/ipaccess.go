@@ -28,6 +28,14 @@ func ClientIPMiddleware(header string, skip int) func(http.Handler) http.Handler
 			if header != "" {
 				if v := strings.TrimSpace(r.Header.Get(header)); v != "" {
 					parts := strings.Split(v, ",")
+					// our own infrastructure (Render's internal 10.x proxy etc.) is never the customer: drop those hops first
+					for len(parts) > 1 {
+						if ip := net.ParseIP(strings.TrimSpace(parts[len(parts)-1])); ip != nil && IsInternalIP(ip) {
+							parts = parts[:len(parts)-1]
+							continue
+						}
+						break
+					}
 					i := len(parts) - 1 - skip
 					if i < 0 {
 						i = 0
@@ -40,6 +48,15 @@ func ClientIPMiddleware(header string, skip int) func(http.Handler) http.Handler
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+var cgnat = &net.IPNet{IP: net.IPv4(100, 64, 0, 0), Mask: net.CIDRMask(10, 32)}
+
+// IsInternalIP is true for addresses that can never be a restaurant's public internet address:
+// private ranges (10.x, 172.16-31.x, 192.168.x), loopback, link-local and carrier-grade NAT.
+// Seeing one means the server is looking at its own hosting proxy, not at the customer.
+func IsInternalIP(ip net.IP) bool {
+	return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() || cgnat.Contains(ip)
 }
 
 // ClientIP is the caller's IP address (see ClientIPMiddleware).
@@ -96,7 +113,8 @@ func (a *IPAccess) rules(ctx context.Context, outletID string) (cachedRules, err
 			if err := rows.Scan(&s); err != nil {
 				return c, err
 			}
-			if _, n, err := net.ParseCIDR(s); err == nil {
+			// an internal address in the list is a leftover of a wrong setup (it would let everybody in): ignore it
+			if _, n, err := net.ParseCIDR(s); err == nil && !IsInternalIP(n.IP) {
 				c.nets = append(c.nets, n)
 			}
 		}

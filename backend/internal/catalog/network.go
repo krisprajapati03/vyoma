@@ -58,7 +58,14 @@ func (h *Handler) NetworkInfo(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"ip_lock": locked, "rules": list, "my_ip": auth.ClientIP(r)})
+	myIP := auth.ClientIP(r)
+	ip := net.ParseIP(myIP)
+	httpx.JSON(w, http.StatusOK, map[string]any{
+		"ip_lock": locked, "rules": list, "my_ip": myIP,
+		// false = the server is looking at its own proxy, so the lock cannot work (shown as a warning in Admin)
+		"my_ip_ok": ip != nil && !auth.IsInternalIP(ip),
+		"seen":     map[string]string{"x_forwarded_for": r.Header.Get("X-Forwarded-For"), "x_real_ip": r.Header.Get("X-Real-IP")},
+	})
 }
 
 // normalizeCIDR accepts "103.21.5.10" or "103.21.5.0/24" and returns the stored form.
@@ -87,8 +94,8 @@ func normalizeCIDR(s string) (string, string) {
 	}
 	ones, bits := n.Mask.Size()
 	switch {
-	case n.IP.IsUnspecified() || n.IP.IsLoopback() || n.IP.IsLinkLocalUnicast():
-		return "", "that address cannot be used"
+	case auth.IsInternalIP(n.IP):
+		return "", "that is a private (internal) address. Use the public IP of the restaurant's internet connection"
 	case bits == 32 && ones < 24:
 		return "", "range too wide: use /24 or smaller (a wide range lets strangers in)"
 	case bits == 128 && ones < 64:
@@ -165,6 +172,10 @@ func (h *Handler) SetIPLock(w http.ResponseWriter, r *http.Request) {
 	}
 	outlet := auth.OutletID(r.Context())
 	if in.Enabled {
+		if ip := net.ParseIP(auth.ClientIP(r)); ip == nil || auth.IsInternalIP(ip) {
+			httpx.Error(w, http.StatusConflict, "the server cannot see your real internet address (it sees "+auth.ClientIP(r)+"), so the lock would not work. Fix CLIENT_IP_HEADER / CLIENT_IP_SKIP on the server first")
+			return
+		}
 		var n int
 		if err := h.DB.QueryRow(r.Context(), `SELECT count(*) FROM outlet_allowed_ips WHERE outlet_id::text=$1`, outlet).Scan(&n); err != nil {
 			httpx.Fail(w, err)

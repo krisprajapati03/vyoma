@@ -92,3 +92,48 @@ func TestClientIPSkip(t *testing.T) {
 		t.Fatalf("skip=1 should pick the client, got %s", got)
 	}
 }
+
+func TestInternalIP(t *testing.T) {
+	for _, s := range []string{"10.201.5.3", "172.20.1.1", "192.168.1.5", "127.0.0.1", "::1", "169.254.1.1", "100.64.0.9", "fd00::1"} {
+		if !IsInternalIP(net.ParseIP(s)) {
+			t.Errorf("%s should be internal", s)
+		}
+	}
+	for _, s := range []string{"103.21.5.10", "49.36.1.7", "76.76.21.21", "2406:da18::1"} {
+		if IsInternalIP(net.ParseIP(s)) {
+			t.Errorf("%s is public", s)
+		}
+	}
+}
+
+// Render adds its own internal hop at the end of X-Forwarded-For: it must not be mistaken for the customer.
+func TestClientIPIgnoresInternalHops(t *testing.T) {
+	run := func(skip int, xff string) string {
+		var got string
+		h := ClientIPMiddleware("X-Forwarded-For", skip)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = clientIP(r) }))
+		req := httptest.NewRequest("GET", "/", nil)
+		req.RemoteAddr = "10.0.0.9:5555"
+		req.Header.Set("X-Forwarded-For", xff)
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		return got
+	}
+	if g := run(0, "103.21.5.10, 10.201.4.7"); g != "103.21.5.10" {
+		t.Errorf("internal hop was used: %s", g)
+	}
+	if g := run(1, "103.21.5.10, 76.76.21.21, 10.201.4.7"); g != "103.21.5.10" {
+		t.Errorf("skip=1 with an internal hop: %s", g)
+	}
+}
+
+// A private address left in the list by a wrong setup must not let everybody in.
+func TestInternalRuleIgnored(t *testing.T) {
+	a := &IPAccess{cache: map[string]cachedRules{}}
+	_, bad, _ := net.ParseCIDR("10.201.4.7/32")
+	if IsInternalIP(bad.IP) == false {
+		t.Fatal("setup")
+	}
+	a.cache["o"] = cachedRules{locked: true, nets: nil, exp: farFuture()} // what rules() builds after dropping the bad rule
+	if ok, _ := a.Allowed(context.Background(), "o", "10.201.4.7"); ok {
+		t.Error("an internal address must not pass a locked outlet")
+	}
+}

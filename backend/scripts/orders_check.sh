@@ -207,7 +207,54 @@ has "label is Takeaway" "Takeaway #"; TW=$(jget id)
 call $CASHIER POST /orders/$TW/bill '{}'; TB1=$(jget bill.id); TT=$(jget bill.grand_total)
 expect "takeaway paid by card" 200 $CASHIER POST /bills/$TB1/pay "{\"payments\":[{\"method\":\"card\",\"amount\":$TT}]}"
 
+echo "== takeaway direct billing (admin switch, no KOT to the kitchen) =="
+call $CASHIER GET /me; has "switch is OFF by default" '"takeaway_direct":false'
+call $OWNER GET /outlet
+DBODY=$(node -e "const o=JSON.parse(require('fs').readFileSync('.oc_out','utf8'));o.takeaway_direct=true;console.log(JSON.stringify(o))")
+expect "cashier cannot change the switch" 403 $CASHIER PUT /outlet "$DBODY"
+expect "owner turns direct billing ON" 204 $OWNER PUT /outlet "$DBODY"
+call $OWNER GET /outlet; has "setting is saved" '"takeaway_direct":true'
+call $CASHIER GET /me; has "POS sees the switch in /me" '"takeaway_direct":true'
+expect "direct takeaway order" 201 $CASHIER POST /orders/send "{\"order_type\":\"takeaway\",\"items\":[{\"item_id\":\"$I1\",\"qty\":2}]}"
+DT=$(jget id); DKOT=$(jget kots.0.id)
+node -e "const o=JSON.parse(require('fs').readFileSync('.oc_out','utf8'));process.exit(o.kots.length===1&&o.kots[0].status==='served'&&o.subtotal===20000?0:1)" && ok "KOT is already served, subtotal 200.00" || bad "direct KOT status/subtotal wrong"
+call $KITCHEN GET /kitchen/tickets; hasnt "kitchen never sees the direct takeaway" "$DKOT"
+call $CASHIER GET /orders/active; has "order shows in the takeaway list" "$DT"
+expect "delivery is not affected" 201 $CASHIER POST /orders/send "{\"order_type\":\"delivery\",\"items\":[{\"item_id\":\"$I1\",\"qty\":1}]}"
+DV=$(jget id); DVKOT=$(jget kots.0.id)
+node -e "const o=JSON.parse(require('fs').readFileSync('.oc_out','utf8'));process.exit(o.kots[0].status==='new'?0:1)" && ok "delivery KOT is a normal new KOT" || bad "delivery KOT wrong"
+call $KITCHEN GET /kitchen/tickets; has "kitchen sees the delivery KOT" "$DVKOT"
+expect "dine-in is not affected" 201 $CASHIER POST /orders/send "{\"table_id\":\"$TC\",\"items\":[{\"item_id\":\"$I1\",\"qty\":1}]}"
+DIN=$(jget id); DINKOT=$(jget kots.0.id)
+call $KITCHEN GET /kitchen/tickets; has "kitchen sees the dine-in KOT" "$DINKOT"
+call $CASHIER POST /orders/$DT/bill '{}'; DB1=$(jget bill.id); DTOT=$(jget bill.grand_total)
+expect "direct takeaway paid at once (cash)" 200 $CASHIER POST /bills/$DB1/pay "{\"expected_total\":$DTOT,\"payments\":[{\"method\":\"cash\",\"amount\":$DTOT}]}"
+has "direct bill is paid" '"status":"paid"'
+call $CASHIER GET /orders/$DT; has "order is paid" '"status":"paid"'
+call $CASHIER GET /orders/active; hasnt "paid takeaway left the running list" "$DT"
+call $MANAGER POST /orders/$DV/cancel '{"reason":"test"}'; call $MANAGER POST /orders/$DIN/cancel '{"reason":"test"}'
+OFFBODY=$(echo "$DBODY" | sed 's/"takeaway_direct":true/"takeaway_direct":false/')
+expect "owner turns direct billing OFF" 204 $OWNER PUT /outlet "$OFFBODY"
+call $OWNER GET /outlet; has "switch is OFF again" '"takeaway_direct":false'
+expect "takeaway is a normal KOT again" 201 $CASHIER POST /orders/send "{\"order_type\":\"takeaway\",\"items\":[{\"item_id\":\"$I1\",\"qty\":1}]}"
+TK2=$(jget id); TK2KOT=$(jget kots.0.id)
+node -e "const o=JSON.parse(require('fs').readFileSync('.oc_out','utf8'));process.exit(o.kots[0].status==='new'?0:1)" && ok "KOT is new (kitchen flow)" || bad "KOT should be new when the switch is off"
+call $KITCHEN GET /kitchen/tickets; has "kitchen sees it again" "$TK2KOT"
+call $MANAGER POST /orders/$TK2/cancel '{"reason":"test"}'
+
+echo "== network lock safety =="
+expect "owner reads network info" 200 $OWNER GET /outlet/network
+has "server reports whether it sees a real address" '"my_ip_ok"'
+expect "private address refused as a rule" 400 $OWNER POST /outlet/network/rules '{"ip":"10.201.4.7","label":"x"}'
+expect "192.168 address refused as a rule" 400 $OWNER POST /outlet/network/rules '{"ip":"192.168.1.10"}'
+expect "lock cannot be turned on while the server only sees its own address" 409 $OWNER PUT /outlet/network/lock '{"enabled":true}'
+expect "a public address is accepted as a rule" 204 $OWNER POST /outlet/network/rules '{"ip":"103.21.5.10","label":"Shop WiFi"}'
+call $OWNER GET /outlet/network; has "rule is listed" "103.21.5.10"; RID=$(jget rules.0.id)
+expect "rule can be removed" 204 $OWNER DELETE /outlet/network/rules/$RID
+
 echo "== QR ordering (customer, no login) =="
+
+
 cj() { echo "$JAR/$1"; }
 G=$(cj g1); H=$(cj g2)
 CODE=$(curl -s -o .oc_out -w "%{http_code}" "$B/api/qr/t/not-a-real-token-at-all-1234567890"); [ "$CODE" = "404" ] && ok "invalid QR token -> 404" || bad "invalid token got $CODE"

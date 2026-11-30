@@ -66,6 +66,17 @@ func (h *Handler) Send(w http.ResponseWriter, r *http.Request) {
 		source = "waiter"
 	}
 
+	// Admin switch (outlets.takeaway_direct): takeaway is billed directly. The KOT is kept for the records
+	// but is already "served" and never reaches the kitchen.
+	direct := false
+	if in.OrderType == "takeaway" {
+		_ = h.DB.QueryRow(r.Context(), `SELECT takeaway_direct FROM outlets WHERE id::text=$1`, outlet).Scan(&direct)
+	}
+	kotStatus := "new"
+	if direct {
+		kotStatus = "served"
+	}
+
 	tx, err := h.DB.Begin(r.Context())
 	if err != nil {
 		httpx.Fail(w, err)
@@ -74,7 +85,7 @@ func (h *Handler) Send(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(r.Context())
 	res, err := CreateKOT(r.Context(), tx, KOTParams{
 		OutletID: outlet, BrandID: c.BrandID, TableID: in.TableID, OrderType: in.OrderType,
-		OrderSource: source, KotSource: "staff", KotStatus: "new", UserID: &c.Subject,
+		OrderSource: source, KotSource: "staff", KotStatus: kotStatus, UserID: &c.Subject,
 		AllowWeight: true, ExistingOrderID: in.OrderID, CustomerName: strings.TrimSpace(in.CustomerName), CustomerPhone: strings.TrimSpace(in.CustomerPhone),
 		Items: in.Items,
 	})
@@ -86,7 +97,11 @@ func (h *Handler) Send(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, err)
 		return
 	}
-	h.afterKOT(r, outlet, res, in.TableID)
+	if direct { // no kitchen ticket; only the floor screens refresh
+		h.N.Event(outlet, []string{"cashier", "waiter"}, "table.updated", map[string]any{"table_id": in.TableID, "order_id": res.OrderID})
+	} else {
+		h.afterKOT(r, outlet, res, in.TableID)
+	}
 	ov, err := loadOrder(r.Context(), h.DB, outlet, res.OrderID)
 	if err != nil {
 		httpx.Fail(w, err)

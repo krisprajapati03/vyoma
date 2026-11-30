@@ -83,7 +83,7 @@ async function save() {
       method: 'PUT',
       body: {
         id: x.id, name: x.name, address: x.address, city: x.city, state_code: x.state_code, phone: x.phone,
-        gstin: x.gstin, fssai: x.fssai, upi_id: x.upi_id, qr_enabled: x.qr_enabled, qr_auto_accept: x.qr_auto_accept, tax_mode: x.tax_mode, price_mode: x.price_mode,
+        gstin: x.gstin, fssai: x.fssai, upi_id: x.upi_id, qr_enabled: x.qr_enabled, qr_auto_accept: x.qr_auto_accept, takeaway_direct: !!x.takeaway_direct, tax_mode: x.tax_mode, price_mode: x.price_mode,
         gst_rate_bp: Math.round(Number(x.gst_percent) * 100), service_charge_bp: Math.round(Number(x.sc_percent || 0) * 100),
       },
     })
@@ -160,6 +160,22 @@ async function save() {
       </div>
 
       <div class="card pad stack">
+        <h2>Takeaway orders</h2>
+        <p class="hint">Choose how the cashier handles a takeaway order.</p>
+        <div class="stack">
+          <label class="opt" :class="{ on: !f.takeaway_direct }">
+            <input type="radio" name="tkw" :value="false" v-model="f.takeaway_direct" />
+            <span><b>KOT first, then bill</b><br /><span class="small muted">The order goes to the kitchen as a KOT. The cashier bills it after that.</span></span>
+          </label>
+          <label class="opt" :class="{ on: f.takeaway_direct }">
+            <input type="radio" name="tkw" :value="true" v-model="f.takeaway_direct" />
+            <span><b>Direct billing</b><br /><span class="small muted">No KOT and nothing goes to the kitchen. The cashier taps Bill &amp; pay and takes the payment straight away.</span></span>
+          </label>
+        </div>
+        <p class="hint">Applies to Takeaway only. Dine-in and Delivery are not changed.</p>
+      </div>
+
+      <div class="card pad stack">
         <h2>Customer QR ordering</h2>
         <label class="row sw"><span class="switch"><input type="checkbox" v-model="f.qr_enabled" /><span /></span><span><b>Let guests order from their phone</b><br /><span class="small muted">Print the table QR codes from the Tables page. A waiter approves each table before guests can order.</span></span></label>
         <label class="row sw" :class="{ dim: !f.qr_enabled }"><span class="switch"><input type="checkbox" v-model="f.qr_auto_accept" :disabled="!f.qr_enabled" /><span /></span><span><b>Send guest orders straight to the kitchen</b><br /><span class="small muted">Off (recommended): staff accept each QR order first. On: no approval step for orders.</span></span></label>
@@ -181,15 +197,27 @@ async function save() {
           <span class="small muted">Add at least one address before turning this on.</span></span>
       </label>
 
+      <div v-if="net.my_ip_ok === false" class="example warn">
+        <b>The lock cannot work yet.</b> The server sees <b>{{ net.my_ip }}</b>, which is its own hosting address and not your
+        internet connection. Do not add it. Ask your developer to fix the server's IP settings (CLIENT_IP_HEADER / CLIENT_IP_SKIP).
+      </div>
+
       <div class="example">
         This device is connecting from <b>{{ net.my_ip }}</b>.
         <span class="muted small">Open this page while connected to the restaurant's WiFi, then tap the button.</span>
         <div style="margin-top:8px">
-          <button type="button" class="btn" :disabled="netBusy || myIpListed" @click="addIp(net.my_ip, 'Restaurant WiFi')">
+          <button type="button" class="btn" :disabled="netBusy || myIpListed || net.my_ip_ok === false" @click="addIp(net.my_ip, 'Restaurant WiFi')">
             {{ myIpListed ? 'Already added' : 'Add this IP as restaurant WiFi' }}
           </button>
         </div>
       </div>
+
+      <details v-if="net.seen" class="small muted">
+        <summary>What the server sees (for support)</summary>
+        <div>Detected address: <b>{{ net.my_ip }}</b></div>
+        <div>X-Forwarded-For: {{ net.seen.x_forwarded_for || '(empty)' }}</div>
+        <div>X-Real-IP: {{ net.seen.x_real_ip || '(empty)' }}</div>
+      </details>
 
       <p v-if="!net.rules.length" class="empty">No IP addresses added yet.</p>
       <div v-for="r in net.rules" :key="r.id" class="row" style="justify-content:space-between;gap:8px">
@@ -224,5 +252,6 @@ async function save() {
 .seg button.on { background: var(--c-active); color: var(--c-on-active); }
 .sw { align-items: flex-start; gap: 12px; cursor: pointer; }
 .dim { opacity: .5; }
+.warn { border-style: solid; border-color: var(--c-text); }
 .example { padding: 12px; border-radius: 10px; background: var(--c-surface-alt); border: 1px dashed var(--c-border-strong); }
 </style>

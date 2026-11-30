@@ -455,6 +455,11 @@ func CreateKOT(ctx context.Context, tx pgx.Tx, p KOTParams) (*KOTResult, error) 
 	if err != nil {
 		return nil, err
 	}
+	if p.KotStatus == "served" { // direct billing: nothing to cook, so it counts as served at once
+		if _, err := tx.Exec(ctx, `UPDATE kots SET served_at=now() WHERE id::text=$1`, res.KotID); err != nil {
+			return nil, err
+		}
+	}
 
 	for _, it := range p.Items {
 		pr := prices[it.ItemID]

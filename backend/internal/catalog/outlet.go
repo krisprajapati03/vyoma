@@ -49,8 +49,9 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 	var quickCancel bool
 	_ = h.DB.QueryRow(r.Context(), `SELECT quick_cancel FROM brands WHERE id::text=$1`, c.BrandID).Scan(&quickCancel)
 	httpx.JSON(w, http.StatusOK, map[string]any{
-		"quick_cancel": quickCancel,
-		"id":           c.Subject, "name": name, "role": c.Role, "brand_id": c.BrandID, "perms": c.Perms, "outlets": outlets,
+		"quick_cancel":    quickCancel,
+		"takeaway_direct": h.takeawayDirect(r),
+		"id":              c.Subject, "name": name, "role": c.Role, "brand_id": c.BrandID, "perms": c.Perms, "outlets": outlets,
 		"features": auth.FeatureMap(r.Context(), h.DB, c.BrandID, "qr_ordering", "inventory"),
 	})
 }
@@ -82,6 +83,27 @@ type outletSettings struct {
 	ServiceChargeBP int    `json:"service_charge_bp"`
 	QREnabled       bool   `json:"qr_enabled"`
 	QRAutoAccept    bool   `json:"qr_auto_accept"`
+	TakeawayDirect  bool   `json:"takeaway_direct"` // true: takeaway is billed directly, no KOT to the kitchen
+}
+
+// takeawayDirect tells whether the current outlet bills takeaway orders directly (no KOT).
+func (h *Handler) takeawayDirect(r *http.Request) bool {
+	// /me has no outlet middleware: use the X-Outlet-ID header if the user belongs to it, else their first outlet
+	c := auth.FromContext(r.Context())
+	outlet := ""
+	if want := r.Header.Get("X-Outlet-ID"); want != "" {
+		for _, id := range c.OutletIDs {
+			if id == want {
+				outlet = id
+			}
+		}
+	}
+	if outlet == "" && len(c.OutletIDs) > 0 {
+		outlet = c.OutletIDs[0]
+	}
+	var on bool
+	_ = h.DB.QueryRow(r.Context(), `SELECT takeaway_direct FROM outlets WHERE id::text=$1`, outlet).Scan(&on)
+	return on
 }
 
 func (h *Handler) GetOutlet(w http.ResponseWriter, r *http.Request) {
@@ -89,10 +111,10 @@ func (h *Handler) GetOutlet(w http.ResponseWriter, r *http.Request) {
 	err := h.DB.QueryRow(r.Context(), `
 		SELECT id::text, name, COALESCE(address,''), COALESCE(city,''), COALESCE(state_code,''), COALESCE(phone,''),
 		       COALESCE(gstin,''), COALESCE(fssai,''), COALESCE(upi_id,''),
-		       tax_mode, gst_rate_bp, price_mode, service_charge_bp, qr_enabled, qr_auto_accept
+		       tax_mode, gst_rate_bp, price_mode, service_charge_bp, qr_enabled, qr_auto_accept, takeaway_direct
 		FROM outlets WHERE id::text=$1`, auth.OutletID(r.Context())).
 		Scan(&o.ID, &o.Name, &o.Address, &o.City, &o.StateCode, &o.Phone, &o.GSTIN, &o.FSSAI, &o.UPIID,
-			&o.TaxMode, &o.GSTRateBP, &o.PriceMode, &o.ServiceChargeBP, &o.QREnabled, &o.QRAutoAccept)
+			&o.TaxMode, &o.GSTRateBP, &o.PriceMode, &o.ServiceChargeBP, &o.QREnabled, &o.QRAutoAccept, &o.TakeawayDirect)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -148,10 +170,10 @@ func (h *Handler) UpdateOutlet(w http.ResponseWriter, r *http.Request) {
 	_, err := h.DB.Exec(r.Context(), `
 		UPDATE outlets SET name=$2, address=NULLIF($3,''), city=NULLIF($4,''), state_code=NULLIF($5,''), phone=NULLIF($6,''),
 		       gstin=NULLIF($7,''), fssai=NULLIF($8,''), upi_id=NULLIF($9,''),
-		       tax_mode=$10, gst_rate_bp=$11, price_mode=$12, service_charge_bp=$13, qr_enabled=$14, qr_auto_accept=$15
+		       tax_mode=$10, gst_rate_bp=$11, price_mode=$12, service_charge_bp=$13, qr_enabled=$14, qr_auto_accept=$15, takeaway_direct=$16
 		WHERE id::text=$1`,
 		auth.OutletID(r.Context()), in.Name, in.Address, in.City, in.StateCode, in.Phone,
-		in.GSTIN, in.FSSAI, in.UPIID, in.TaxMode, in.GSTRateBP, in.PriceMode, in.ServiceChargeBP, in.QREnabled, in.QRAutoAccept)
+		in.GSTIN, in.FSSAI, in.UPIID, in.TaxMode, in.GSTRateBP, in.PriceMode, in.ServiceChargeBP, in.QREnabled, in.QRAutoAccept, in.TakeawayDirect)
 	if err != nil {
 		httpx.Fail(w, err)
 		return

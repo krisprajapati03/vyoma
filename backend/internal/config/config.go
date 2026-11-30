@@ -52,6 +52,11 @@ func Load() (*Config, error) {
 		ClientIPHeader: get("CLIENT_IP_HEADER", ""),
 		ClientIPSkip:   getInt("CLIENT_IP_SKIP", 0),
 	}
+	// Online (Render / Vercel) the API always sits behind proxies, so the caller's address is in X-Forwarded-For.
+	// Without this the lock would see the proxy's own address and let everybody in (or nobody).
+	if c.ClientIPHeader == "" && c.Env != "local" {
+		c.ClientIPHeader = "X-Forwarded-For"
+	}
 	for _, o := range strings.Split(get("CORS_ORIGINS", "http://localhost:5173,http://localhost:5174,http://localhost:5175,http://localhost:5176"), ",") {
 		if o = strings.TrimSpace(o); o != "" {
 			c.CORSOrigins = append(c.CORSOrigins, o)

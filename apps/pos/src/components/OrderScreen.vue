@@ -70,6 +70,8 @@ const picker = ref(null)        // 'move' | 'merge'
 const now = ref(Date.now())
 
 const canBill = computed(() => props.mode === 'pos' && auth.can('bill.generate'))
+// Admin setting (Outlet settings > Takeaway): takeaway is billed directly, no KOT to the kitchen
+const direct = computed(() => !!auth.me?.takeaway_direct && c.value?.type === 'takeaway')
 const c = computed(() => cart.cart)
 const isTable = computed(() => !!c.value?.tableId)
 
@@ -95,6 +97,7 @@ const offs = []
 let tick
 let debounce
 onMounted(async () => {
+  auth.loadMe().catch(() => {}) // picks up admin switches (like direct takeaway billing) without a new login
   try {
     setup.value = await api('/setup/status')
     if (setup.value.ready_for_orders) {
@@ -269,7 +272,7 @@ function confirmWeigh() {
 }
 const weighLabel = (l) => (l.weightG ? formatWeight(l.weightG) : `₹${l.amountReq / 100} ≈ ${formatWeight(Math.round((l.amountReq * 1000) / l.ratePerKg))}`)
 
-async function sendKot() {
+async function sendKot(thenPay = false) {
   const k = c.value
   if (!k || !k.lines.length) return
   busy.value = true
@@ -283,7 +286,8 @@ async function sendKot() {
     if (wasNew) cart.select({ type: ov.order_type, orderId: ov.id, label: ov.label })
     running.value = ov
     cartOpen.value = false
-    toast.ok('Sent to the kitchen')
+    if (thenPay === true && canBill.value) { payOrder.value = ov.id; showPay.value = true }
+    else toast.ok(direct.value ? 'Order saved' : 'Sent to the kitchen')
     loadFloor()
   } catch (e) { toast.error(e.message) } finally { busy.value = false }
 }
@@ -495,7 +499,7 @@ function slipClosed() {
       <aside class="cart card" :class="{ open: cartOpen }">
         <div class="row chead">
           <h2 class="grow">{{ c.label }}</h2>
-          <button v-if="isTable && running && mode === 'waiter'" class="btn btn-ghost btn-sm" @click="picker = 'move'">Move</button>
+          <button v-if="isTable && running" class="btn btn-ghost btn-sm" :disabled="!freeTables.length" @click="picker = 'move'">Move</button>
           <button v-if="isTable && running" class="btn btn-ghost btn-sm" :disabled="!otherRunning.length" @click="picker = 'merge'">Merge</button>
           <button class="btn btn-ghost btn-sm closecart" @click="cartOpen = false">✕</button>
         </div>
@@ -503,7 +507,7 @@ function slipClosed() {
         <div class="lines">
           <!-- already sent to the kitchen -->
           <template v-if="running">
-            <div v-for="k in running.kots.filter((x) => x.status !== 'cancelled')" :key="k.id" class="kot">
+            <div v-for="k in running.kots.filter((x) => x.status !== 'cancelled')" :key="k.id" class="kot" :class="'st-' + k.status">
               <div class="row">
                 <strong class="grow">KOT #{{ k.no }}</strong>
                 <span class="badge" :class="{ solid: k.status === 'ready' }">{{ statusText[k.status] || k.status }}</span>
@@ -520,7 +524,7 @@ function slipClosed() {
           <!-- new, not sent yet -->
           <div v-if="!cart.isEmpty" class="newhead bold small">NEW ITEMS (not sent yet)</div>
           <p v-if="cart.isEmpty && !running" class="muted empty">Tap an item to add it.</p>
-          <div v-for="(l, i) in c.lines" :key="i" class="line">
+          <div v-for="(l, i) in c.lines" :key="i" class="line newline">
             <div class="info">
               <div class="ln">{{ l.name }}<span v-if="l.ratePerKg" class="muted"> · {{ weighLabel(l) }}</span></div>
               <button class="link small muted" @click="noteOpen = noteOpen === i ? null : i">{{ l.note || '+ note' }}</button>
@@ -544,15 +548,17 @@ function slipClosed() {
 
         <div class="actions">
           <button class="btn btn-outline" :disabled="cart.isEmpty" @click="cart.clear()">Clear</button>
-          <button class="btn" :disabled="cart.isEmpty || busy" @click="sendKot">Send KOT</button>
+          <button v-if="direct && canBill" class="btn" :disabled="cart.isEmpty || busy" @click="sendKot(true)">Bill &amp; pay</button>
+          <button v-else-if="direct" class="btn" :disabled="cart.isEmpty || busy" @click="sendKot(false)">Save order</button>
+          <button v-else class="btn" :disabled="cart.isEmpty || busy" @click="sendKot(false)">Send KOT</button>
         </div>
         <div v-if="running" class="actions two">
           <button v-if="mode === 'waiter'" class="btn btn-secondary" :disabled="running.bill_requested" @click="requestBill">
             {{ running.bill_requested ? 'Bill requested' : 'Request bill' }}
           </button>
-          <button v-if="canBill" class="btn btn-secondary" :disabled="!cart.isEmpty" :title="cart.isEmpty ? '' : 'Send the new items first'" @click="payOrder = running.id; showPay = true">Bill &amp; pay</button>
+          <button v-if="canBill && !(direct && !cart.isEmpty)" class="btn btn-secondary" :disabled="!cart.isEmpty" :title="cart.isEmpty ? '' : 'Send the new items first'" @click="payOrder = running.id; showPay = true">Bill &amp; pay</button>
         </div>
-        <p v-if="canBill && running && !cart.isEmpty" class="hint">Send the new items to the kitchen before billing.</p>
+        <p v-if="canBill && running && !cart.isEmpty && !direct" class="hint">Send the new items to the kitchen before billing.</p>
         <button v-if="running && canCancelAny" class="btn btn-outline" @click="askCancel('order', null, { id: running.id, label: c.label })">Cancel whole order</button>
       </aside>
     </div>
@@ -743,8 +749,15 @@ function slipClosed() {
 .lines { flex: 1; overflow: auto; display: flex; flex-direction: column; min-height: 80px; gap: 8px; }
 .lines .empty { margin: auto; }
 .kot { border: 1px solid var(--c-border); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; background: var(--c-surface-alt); }
+/* KOT status colors come from the palette table tokens: sent/cooking = yellow, ready = orange, served = blue */
+.kot { border-left: 4px solid var(--c-border-strong); }
+.kot.st-new, .kot.st-preparing { background: var(--c-table-kot); }
+.kot.st-ready { background: var(--c-table-attention); }
+.kot.st-served { background: var(--c-table-running); }
+.kot.st-pending_approval { background: var(--c-table-attention); }
 .void { text-decoration: line-through; color: var(--c-text-faint); }
-.newhead { margin-top: 4px; letter-spacing: .5px; }
+.newhead { margin-top: 4px; letter-spacing: .5px; padding: 6px 10px; border-radius: 8px; background: var(--c-table-running); }
+.line.newline { padding: 6px 10px; border: 1px dashed var(--c-border-strong); border-radius: 10px; background: var(--c-table-blank); }
 .line { display: grid; grid-template-columns: 1fr auto 82px; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--c-border); }
 .ln { font-weight: 600; }
 .link { border: 0; background: transparent; cursor: pointer; padding: 0; text-align: left; }

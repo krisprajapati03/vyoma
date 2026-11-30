@@ -11,3 +11,5 @@ frontend/dev-dist/
 .oc_out
 .neon
 .env.local
+
+*.local.md
