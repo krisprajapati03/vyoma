@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/crew/online-pos/backend/internal/auth"
+	"github.com/crew/online-pos/backend/internal/catalog"
 	"github.com/crew/online-pos/backend/internal/httpx"
 	"github.com/crew/online-pos/backend/internal/notify"
 	"github.com/crew/online-pos/backend/internal/orders"
@@ -157,9 +158,46 @@ type menuItem struct {
 	FoodType   string `json:"food_type"`
 	Price      int64  `json:"price"`
 	SoldBy     string `json:"sold_by"`
+	Variants   any    `json:"variants"`  // sizes (Half / Full), each with its full price
+	GroupIDs   any    `json:"group_ids"` // add-on groups, listed once in "modifier_groups"
 }
 
-func (h *Handler) menu(r *http.Request, brandID, outletID string) ([]menuCat, []menuItem, error) {
+func (h *Handler) menu(r *http.Request, brandID, outletID string) ([]menuCat, []menuItem, any, error) {
+	cats, items, err := h.menuBase(r, brandID, outletID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	variants, links, groups, err := catalog.MenuOptions(r.Context(), h.DB, brandID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	used := map[string]bool{}
+	for i := range items {
+		v := variants[items[i].ID]
+		if v == nil {
+			items[i].Variants = []struct{}{}
+		} else {
+			items[i].Variants = v
+		}
+		g := links[items[i].ID]
+		if g == nil {
+			g = []string{}
+		}
+		items[i].GroupIDs = g
+		for _, id := range g {
+			used[id] = true
+		}
+	}
+	sent := []any{}
+	for _, g := range groups {
+		if used[g.ID] && len(g.Modifiers) > 0 {
+			sent = append(sent, g)
+		}
+	}
+	return cats, items, sent, nil
+}
+
+func (h *Handler) menuBase(r *http.Request, brandID, outletID string) ([]menuCat, []menuItem, error) {
 	cats := []menuCat{}
 	rows, err := h.DB.Query(r.Context(), `
 		SELECT c.id::text, c.name FROM categories c WHERE c.brand_id::text=$1 AND c.is_active
@@ -254,12 +292,12 @@ func (h *Handler) Info(w http.ResponseWriter, r *http.Request) {
 	resp := map[string]any{"outlet": t.OutletName, "table": t.TableName, "ordering_enabled": t.QREnabled,
 		"taxes_extra": t.TaxMode == "regular_gst" && t.PriceMode == "exclusive"}
 	if t.QREnabled {
-		cats, items, err := h.menu(r, t.BrandID, t.OutletID)
+		cats, items, groups, err := h.menu(r, t.BrandID, t.OutletID)
 		if err != nil {
 			httpx.Fail(w, err)
 			return
 		}
-		resp["categories"], resp["items"] = cats, items
+		resp["categories"], resp["items"], resp["modifier_groups"] = cats, items, groups
 	}
 	if d, _ := h.currentDevice(r); d != nil && d.TableID == t.TableID {
 		resp["joined"] = true

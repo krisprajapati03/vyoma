@@ -30,7 +30,7 @@ type CancelSlip struct {
 // cancelledItems returns the lines that are about to be cancelled (call BEFORE they are marked void).
 func cancelledItems(ctx context.Context, d dbq, where string, arg string) ([]ItemView, error) {
 	rows, err := d.Query(ctx, `
-		SELECT id::text, kot_id::text, item_id::text, name, quantity, unit_price, COALESCE(note,''), status, '', outside_gst, weight_g
+		SELECT id::text, kot_id::text, item_id::text, name, quantity, unit_price, COALESCE(note,''), status, '', outside_gst, weight_g, COALESCE(variant_name,''), modifiers
 		FROM order_items WHERE `+where+` AND status='active' ORDER BY created_at, id`, arg)
 	if err != nil {
 		return nil, err
@@ -39,7 +39,7 @@ func cancelledItems(ctx context.Context, d dbq, where string, arg string) ([]Ite
 	out := []ItemView{}
 	for rows.Next() {
 		var it ItemView
-		if err := rows.Scan(&it.ID, &it.KotID, &it.ItemID, &it.Name, &it.Qty, &it.UnitPrice, &it.Note, &it.Status, &it.VoidReason, &it.OutsideGST, &it.WeightG); err != nil {
+		if err := rows.Scan(&it.ID, &it.KotID, &it.ItemID, &it.Name, &it.Qty, &it.UnitPrice, &it.Note, &it.Status, &it.VoidReason, &it.OutsideGST, &it.WeightG, &it.VariantName, &it.Modifiers); err != nil {
 			return nil, err
 		}
 		out = append(out, it)

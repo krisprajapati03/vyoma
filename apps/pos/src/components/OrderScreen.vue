@@ -13,7 +13,10 @@ import { useShift } from '@/stores/shift'
 import { useToast } from '@shared/stores/toast'
 import { formatINR, toPaise } from '@shared/api/money'
 import { formatWeight, lineQty } from '@shared/api/weight'
+import { lineExtras } from '@shared/api/lineText'
+import { getPrintSettings, printKot, printCancel } from '@shared/print/agent'
 import Modal from '@shared/ui/Modal.vue'
+import ItemOptions from '@shared/ui/ItemOptions.vue'
 import PayModal from './PayModal.vue'
 import CancelSlip80mm from '@shared/ui/CancelSlip80mm.vue'
 import BillPreview80mm from '@shared/ui/BillPreview80mm.vue'
@@ -250,10 +253,15 @@ const noteOpen = ref(null)
 
 // items sold by weight: the cashier gives a weight (100 g, 250 g ...) or an amount (Rs 100 worth)
 const weigh = ref(null)
+// items with sizes (Half / Full) or add-ons open a picker first
+const optionsFor = ref(null)
 function pickItem(i) {
   if (i.sold_by === 'weight') weigh.value = { item: i, mode: 'weight', grams: '250', amount: '' }
+  else if (i.variants?.length || i.group_ids?.length) optionsFor.value = i
   else cart.add(i)
 }
+function addWithOptions(o) { cart.add(optionsFor.value, o); optionsFor.value = null }
+const fromPrice = (i) => (i.variants?.length ? Math.min(...i.variants.map((v) => v.price)) : i.price)
 const weighGrams = computed(() => {
   const w = weigh.value
   if (!w) return 0
@@ -277,7 +285,7 @@ async function sendKot(thenPay = false) {
   if (!k || !k.lines.length) return
   busy.value = true
   try {
-    const body = { items: k.lines.map((l) => ({ item_id: l.itemId, qty: l.qty, note: l.note, ...(l.weightG ? { weight_g: l.weightG } : {}), ...(l.amountReq ? { amount: l.amountReq } : {}) })) }
+    const body = { items: k.lines.map((l) => ({ item_id: l.itemId, qty: l.qty, note: l.note, ...(l.variantId ? { variant_id: l.variantId } : {}), ...(l.modifierIds?.length ? { modifier_ids: l.modifierIds } : {}), ...(l.weightG ? { weight_g: l.weightG } : {}), ...(l.amountReq ? { amount: l.amountReq } : {}) })) }
     if (k.tableId) body.table_id = k.tableId
     else { body.order_type = k.type; if (k.orderId) body.order_id = k.orderId }
     const ov = await api('/orders/send', { method: 'POST', body })
@@ -286,10 +294,19 @@ async function sendKot(thenPay = false) {
     if (wasNew) cart.select({ type: ov.order_type, orderId: ov.id, label: ov.label })
     running.value = ov
     cartOpen.value = false
+    autoPrintKot(ov)
     if (thenPay === true && canBill.value) { payOrder.value = ov.id; showPay.value = true }
     else toast.ok(direct.value ? 'Order saved' : 'Sent to the kitchen')
     loadFloor()
   } catch (e) { toast.error(e.message) } finally { busy.value = false }
+}
+
+// thermal KOT: only when this device is set to print KOTs (Print settings) and the order really goes to the kitchen
+async function autoPrintKot(ov) {
+  const s = getPrintSettings()
+  if (!s.enabled || !s.autoPrintKot || direct.value || !ov.kots?.length) return
+  const r = await printKot(ov.kots[ov.kots.length - 1], { label: ov.label, outletName: auth.outlet?.name || '', orderType: ov.order_type })
+  if (!r.ok) toast.error('KOT was sent, but it did not print: ' + r.error)
 }
 
 async function serve(kot) {
@@ -354,6 +371,7 @@ async function doCancel() {
       return
     }
     slip.value = ov.cancel_slip
+    if (getPrintSettings().autoPrintKot && ov.cancel_slip) printCancel(ov.cancel_slip).then((r) => { if (!r.ok && !r.skipped) toast.error('Cancel slip did not print: ' + r.error) })
     slipEndsOrder.value = ov.status === 'cancelled'
     running.value = slipEndsOrder.value ? null : ov
     toast.ok(a.kind === 'kot' ? 'KOT cancelled, the kitchen is told' : 'Order cancelled, the kitchen is told')
@@ -482,7 +500,7 @@ function slipClosed() {
             <button v-for="i in items" :key="i.id" class="item card" :disabled="!i.available" @click="pickItem(i)">
               <span class="dot" :class="i.food_type" />
               <span class="name">{{ i.name }}</span>
-              <span class="price">{{ i.available ? formatINR(i.price) + (i.sold_by === 'weight' ? ' / kg' : '') : 'Sold out' }}</span>
+              <span class="price">{{ i.available ? (i.variants?.length ? 'from ' : '') + formatINR(fromPrice(i)) + (i.sold_by === 'weight' ? ' / kg' : '') : 'Sold out' }}</span>
               <span v-if="qtyOf(i.id)" class="qbadge">{{ qtyOf(i.id) }}</span>
             </button>
             <p v-if="!items.length" class="muted">No items found.</p>
@@ -515,7 +533,7 @@ function slipClosed() {
                 <button v-if="canCancelKot(k)" class="btn btn-outline btn-sm" @click="askCancel('kot', k)">Cancel KOT</button>
               </div>
               <div v-for="it in k.items" :key="it.id" class="small" :class="{ void: it.status === 'void' }">
-                {{ lineQty(it) }} {{ it.name }}<span v-if="it.note" class="muted"> ({{ it.note }})</span>
+                {{ lineQty(it) }} {{ it.name }}<span v-if="lineExtras(it)" class="muted"> · {{ lineExtras(it) }}</span><span v-if="it.note" class="muted"> ({{ it.note }})</span>
                 <span v-if="it.status === 'void'"> — removed</span>
               </div>
             </div>
@@ -527,6 +545,7 @@ function slipClosed() {
           <div v-for="(l, i) in c.lines" :key="i" class="line newline">
             <div class="info">
               <div class="ln">{{ l.name }}<span v-if="l.ratePerKg" class="muted"> · {{ weighLabel(l) }}</span></div>
+              <div v-if="lineExtras(l)" class="small muted">{{ lineExtras(l) }}</div>
               <button class="link small muted" @click="noteOpen = noteOpen === i ? null : i">{{ l.note || '+ note' }}</button>
               <input v-if="noteOpen === i" class="input note" :value="l.note" maxlength="120" placeholder="e.g. less spicy" @input="cart.setNote(i, $event.target.value)" />
             </div>
@@ -600,7 +619,7 @@ function slipClosed() {
       <div class="stack">
         <div v-for="k in quick.kots.filter((x) => x.status !== 'cancelled')" :key="k.id" class="kot">
           <div class="row"><strong class="grow">KOT #{{ k.no }}</strong><span class="badge" :class="{ solid: k.status === 'ready' }">{{ statusText[k.status] || k.status }}</span></div>
-          <div v-for="it in k.items" :key="it.id" class="small" :class="{ void: it.status === 'void' }">{{ lineQty(it) }} {{ it.name }}<span v-if="it.note" class="muted"> ({{ it.note }})</span></div>
+          <div v-for="it in k.items" :key="it.id" class="small" :class="{ void: it.status === 'void' }">{{ lineQty(it) }} {{ it.name }}<span v-if="lineExtras(it)" class="muted"> · {{ lineExtras(it) }}</span><span v-if="it.note" class="muted"> ({{ it.note }})</span></div>
         </div>
         <div class="tr bold"><span>Sent so far</span><span>{{ formatINR(quick.subtotal) }}</span></div>
       </div>
@@ -621,6 +640,8 @@ function slipClosed() {
         <div class="pick"><button v-for="t in freeNow" :key="t.id" class="btn btn-outline" @click="startNew('table', t)">{{ t.name }}</button></div>
       </div>
     </Modal>
+
+    <ItemOptions v-if="optionsFor" :item="optionsFor" :groups="menu?.modifier_groups || []" @add="addWithOptions" @close="optionsFor = null" />
 
     <Modal v-if="weigh" :title="weigh.item.name" @close="weigh = null">
       <div class="stack">

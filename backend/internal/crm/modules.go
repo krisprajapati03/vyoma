@@ -19,6 +19,7 @@ var moduleCatalog = []struct{ Key, Label, Desc string }{
 	{"inventory", "Inventory and stock", "Raw materials, stock and purchases"},
 	{"reports", "Reports", "Sales and business reports"},
 	{"qr_ordering", "QR table ordering", "Guests order from the table, staff approve"},
+	{"loyalty", "Customers and loyalty points", "Customer list, earn points on every bill, redeem points as discount"},
 }
 
 const coreKey = "core"

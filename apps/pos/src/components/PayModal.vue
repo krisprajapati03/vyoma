@@ -10,6 +10,8 @@ import { useShift } from '@/stores/shift'
 import { useToast } from '@shared/stores/toast'
 import { formatINR, toPaise } from '@shared/api/money'
 import { lineQty } from '@shared/api/weight'
+import { lineExtras } from '@shared/api/lineText'
+import { getPrintSettings, printBill } from '@shared/print/agent'
 import Modal from '@shared/ui/Modal.vue'
 import UpiQr from '@shared/ui/UpiQr.vue'
 import BillPreview80mm from '@shared/ui/BillPreview80mm.vue'
@@ -32,6 +34,46 @@ const parts = ref([])        // { method, amount (rupees text), reference }
 const receipt = ref(null)
 const tendered = ref('')     // cash handed over, only to show the change
 
+// ---- loyalty customer (module "loyalty"): attach by mobile number, redeem points as a discount
+const canLoyalty = computed(() => auth.can('customer.manage'))
+const rules = ref(null)          // { enabled, point_value, min_redeem, max_redeem_bp, earn_per_100 }
+const phone = ref('')
+const custName = ref('')
+const redeem = ref('')           // points to use
+const custBusy = ref(false)
+const member = computed(() => (detail.value?.customer?.is_member ? detail.value.customer : null))
+const redeemValue = computed(() => (rules.value ? Math.max(0, Math.round(Number(redeem.value) || 0)) * rules.value.point_value : 0))
+const limitBP = computed(() => detail.value?.discount_limit_bp ?? 10000)
+
+async function loadRules() {
+  if (!canLoyalty.value) return
+  try { rules.value = await api('/loyalty/settings') } catch { rules.value = null }
+}
+async function attach() {
+  custBusy.value = true
+  error.value = ''
+  try {
+    await api(`/orders/${props.orderId}/customer`, { method: 'POST', body: { phone: phone.value, name: custName.value } })
+    phone.value = ''; custName.value = ''
+    await generate()
+  } catch (e) { error.value = e.message } finally { custBusy.value = false }
+}
+async function detach() {
+  custBusy.value = true
+  try {
+    await api(`/orders/${props.orderId}/customer`, { method: 'DELETE' })
+    redeem.value = ''
+    await generate()
+  } catch (e) { error.value = e.message } finally { custBusy.value = false }
+}
+const useAll = () => {
+  const r = rules.value
+  if (!r || !member.value || !bill.value) return
+  const base = bill.value.subtotal - bill.value.discount_amount + bill.value.loyalty_amount
+  const most = Math.floor((base * r.max_redeem_bp) / 10000 / r.point_value)
+  redeem.value = String(Math.max(0, Math.min(member.value.points + bill.value.loyalty_points, most)))
+}
+
 const bill = computed(() => detail.value?.bill)
 const total = computed(() => bill.value?.grand_total || 0)
 const entered = computed(() => parts.value.reduce((n, p) => n + toPaise(p.amount || 0), 0))
@@ -53,15 +95,18 @@ async function generate() {
       body.discount_type = discKind.value
       body.discount_value = discKind.value === 'percent' ? Math.min(Math.round(n * 100), 10000) : toPaise(n)
     }
+    const pts = Math.round(Number(redeem.value) || 0)
+    if (pts > 0 && canLoyalty.value) body.redeem_points = pts
     detail.value = await api(`/orders/${props.orderId}/bill`, { method: 'POST', body })
     // keep one full-payment row in sync with the (possibly changed) total
     if (parts.value.length <= 1) quick(parts.value[0]?.method || 'cash')
+    if (detail.value.bill.loyalty_points) redeem.value = String(detail.value.bill.loyalty_points)
   } catch (e) { error.value = e.message }
 }
 
 onMounted(async () => {
   try { if (!shift.loaded) await shift.load() } catch { /* the server will refuse if there is no shift */ }
-  await generate()
+  await Promise.all([generate(), loadRules()])
   loading.value = false
 })
 
@@ -85,6 +130,9 @@ async function pay() {
     })
     receipt.value = res
     toast.ok('Payment received')
+    if (getPrintSettings().enabled && getPrintSettings().autoPrintBill) {
+      printBill(res).then((r) => { if (!r.ok) toast.error('Receipt did not print: ' + r.error) })
+    }
     emit('settled')
   } catch (e) {
     error.value = e.message
@@ -104,7 +152,7 @@ async function pay() {
       <section class="stack">
         <div class="row"><strong class="grow">{{ detail.label }}</strong><span class="badge">{{ bill.invoice_no }}</span></div>
         <div class="lines">
-          <div v-for="l in detail.lines" :key="l.id" class="row small"><span class="grow">{{ lineQty(l) }} {{ l.name }}</span><span>{{ formatINR(l.unit_price * l.qty) }}</span></div>
+          <div v-for="l in detail.lines" :key="l.id" class="row small"><span class="grow">{{ lineQty(l) }} {{ l.name }}<span v-if="lineExtras(l)" class="muted"> · {{ lineExtras(l) }}</span></span><span>{{ formatINR(l.unit_price * l.qty) }}</span></div>
         </div>
 
         <div v-if="canDiscount" class="row">
@@ -112,10 +160,35 @@ async function pay() {
           <input class="input" type="number" min="0" inputmode="decimal" v-model="discInput" placeholder="Discount" />
           <button class="btn btn-outline" @click="generate">Apply</button>
         </div>
+        <p v-if="canDiscount && limitBP < 10000" class="hint">You can give up to {{ limitBP / 100 }}% discount.</p>
+
+        <div v-if="canLoyalty" class="cust stack">
+          <template v-if="member">
+            <div class="row">
+              <div class="grow"><b>{{ member.name || member.phone }}</b><div class="small muted">{{ member.phone }} · {{ member.points + bill.loyalty_points }} points</div></div>
+              <button class="btn btn-ghost btn-sm" :disabled="custBusy" @click="detach">Remove</button>
+            </div>
+            <div v-if="rules?.enabled" class="row">
+              <input class="input" type="number" min="0" step="1" inputmode="numeric" v-model="redeem" placeholder="Points to use" aria-label="Points to use" />
+              <button class="btn btn-ghost btn-sm" @click="useAll">Max</button>
+              <button class="btn btn-outline" @click="generate">Apply</button>
+            </div>
+            <p v-if="rules?.enabled" class="hint">1 point = {{ formatINR(rules.point_value) }}{{ redeem ? ' · ' + formatINR(redeemValue) + ' off' : '' }}. Least {{ rules.min_redeem }} points, up to {{ rules.max_redeem_bp / 100 }}% of the bill.</p>
+          </template>
+          <template v-else>
+            <div class="row">
+              <input class="input" type="tel" inputmode="numeric" maxlength="14" v-model="phone" placeholder="Customer mobile number" aria-label="Customer mobile number" />
+              <input class="input" v-model="custName" maxlength="60" placeholder="Name (optional)" aria-label="Customer name" />
+              <button class="btn btn-outline" :disabled="custBusy || phone.replace(/\D/g, '').length < 10" @click="attach">Add</button>
+            </div>
+            <p class="hint">Add the customer to give loyalty points and to send the bill on WhatsApp.</p>
+          </template>
+        </div>
 
         <div class="totals">
           <div class="tr"><span>Subtotal</span><span>{{ formatINR(bill.subtotal) }}</span></div>
           <div v-if="bill.discount_amount" class="tr"><span>Discount</span><span>-{{ formatINR(bill.discount_amount) }}</span></div>
+          <div v-if="bill.loyalty_amount" class="tr"><span>Loyalty points ({{ bill.loyalty_points }})</span><span>-{{ formatINR(bill.loyalty_amount) }}</span></div>
           <div v-if="bill.service_charge" class="tr"><span>Service charge</span><span>{{ formatINR(bill.service_charge) }}</span></div>
           <template v-if="bill.document_type === 'tax_invoice'">
             <div class="tr muted"><span>CGST {{ bill.gst_rate_bp / 200 }}%</span><span>{{ formatINR(bill.cgst) }}</span></div>
@@ -157,7 +230,7 @@ async function pay() {
         <p v-else-if="upiPart" class="hint">Add the restaurant UPI ID in Admin → Outlet &amp; GST to show a payment QR here.</p>
 
         <div class="tr" :class="{ bold: remaining !== 0 }"><span>{{ remaining === 0 ? 'Payment matches the bill' : remaining > 0 ? 'Still to collect' : 'Too much entered' }}</span><span>{{ remaining === 0 ? '✓' : formatINR(Math.abs(remaining)) }}</span></div>
-        <p v-if="error" class="error-text">{{ error }}</p>
+        <p v-if="error" class="error-text">{{ error.charAt(0).toUpperCase() + error.slice(1) }}</p>
       </section>
     </div>
 
@@ -171,7 +244,10 @@ async function pay() {
 <style scoped>
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
 .lines { max-height: 160px; overflow: auto; border: 1px solid var(--c-border); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
-.kind { width: 64px; }
+.kind { width: 80px; flex: none; }
+.cust { border: 1px solid var(--c-border); border-radius: 10px; padding: 10px; }
+.cust .row { flex-wrap: wrap; }
+.cust .input { flex: 1 1 110px; }
 .totals { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--c-border); padding-top: 8px; }
 .tr { display: flex; justify-content: space-between; gap: 12px; }
 .tr.grand { font-size: 20px; font-weight: 800; padding-top: 6px; }

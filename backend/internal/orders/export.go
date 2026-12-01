@@ -25,7 +25,7 @@ func Estimate(ctx context.Context, db *pgxpool.Pool, orderID string) (*billing.R
 		FROM orders o JOIN outlets ou ON ou.id=o.outlet_id WHERE o.id::text=$1`, orderID).Scan(&ts.TaxMode, &ts.PriceMode, &ts.RateBP, &ts.ServiceBP); err != nil {
 		return nil, err
 	}
-	res, err := calcOrder(ctx, db, orderID, ts, "", 0)
+	res, err := calcOrder(ctx, db, orderID, ts, "", 0, 0)
 	if err != nil {
 		return nil, err
 	}

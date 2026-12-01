@@ -13,6 +13,7 @@ const routes = [
       { path: '', name: 'home', component: () => import('@/views/DashboardView.vue') },
       { path: 'categories', component: () => import('@/views/CategoriesView.vue'), meta: { perm: 'menu.manage' } },
       { path: 'items', component: () => import('@/views/ItemsView.vue'), meta: { perm: 'menu.manage' } },
+      { path: 'addons', component: () => import('@/views/AddonsView.vue'), meta: { perm: 'menu.manage' } },
       { path: 'tables', component: () => import('@/views/TablesView.vue'), meta: { perm: 'table.manage' } },
       { path: 'staff', component: () => import('@/views/StaffView.vue'), meta: { perm: 'staff.manage' } },
       { path: 'settings', component: () => import('@/views/SettingsView.vue'), meta: { perm: 'settings.manage' } },

@@ -4,6 +4,7 @@ import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { api } from '@shared/api/client'
 import { useToast } from '@shared/stores/toast'
 import Modal from '@shared/ui/Modal.vue'
+import { lineExtras } from '@shared/api/lineText'
 import { onLive } from '@/stores/live'
 
 const toast = useToast()
@@ -46,7 +47,7 @@ onBeforeUnmount(() => offs.forEach((f) => f()))
         <p v-if="!pending.length" class="muted small">No QR orders waiting.</p>
         <div v-for="t in pending" :key="t.id" class="card pad stack">
           <div class="row"><strong class="grow">{{ t.label }}</strong><span class="badge">QR order</span></div>
-          <div v-for="i in t.items" :key="i.id" class="small">{{ i.qty }} × {{ i.name }}<span v-if="i.note" class="muted"> ({{ i.note }})</span></div>
+          <div v-for="i in t.items" :key="i.id" class="small">{{ i.qty }} × {{ i.name }}<span v-if="lineExtras(i)" class="muted"> · {{ lineExtras(i) }}</span><span v-if="i.note" class="muted"> ({{ i.note }})</span></div>
           <div class="row">
             <button class="btn btn-outline btn-sm" :disabled="busy" @click="act(`/kots/${t.id}/reject`, 'Declined')">Decline</button>
             <button class="btn btn-sm grow" :disabled="busy" @click="act(`/kots/${t.id}/approve`, 'Sent to the kitchen')">Accept and send to kitchen</button>

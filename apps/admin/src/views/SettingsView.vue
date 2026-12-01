@@ -14,7 +14,7 @@ const busy = ref(false)
 onMounted(async () => {
   try {
     const o = await api('/outlet')
-    f.value = { ...o, gst_percent: o.gst_rate_bp / 100, sc_percent: o.service_charge_bp / 100 }
+    f.value = { ...o, gst_percent: o.gst_rate_bp / 100, sc_percent: o.service_charge_bp / 100, cashier_disc_percent: o.cashier_max_discount_bp / 100, manager_disc_percent: o.manager_max_discount_bp / 100 }
   } catch (e) { toast.error(e.message) } finally { loading.value = false }
 })
 
@@ -85,6 +85,7 @@ async function save() {
         id: x.id, name: x.name, address: x.address, city: x.city, state_code: x.state_code, phone: x.phone,
         gstin: x.gstin, fssai: x.fssai, upi_id: x.upi_id, qr_enabled: x.qr_enabled, qr_auto_accept: x.qr_auto_accept, takeaway_direct: !!x.takeaway_direct, tax_mode: x.tax_mode, price_mode: x.price_mode,
         gst_rate_bp: Math.round(Number(x.gst_percent) * 100), service_charge_bp: Math.round(Number(x.sc_percent || 0) * 100),
+        cashier_max_discount_bp: Math.round(Number(x.cashier_disc_percent) * 100), manager_max_discount_bp: Math.round(Number(x.manager_disc_percent) * 100),
       },
     })
     await auth.loadMe()
@@ -173,6 +174,20 @@ async function save() {
           </label>
         </div>
         <p class="hint">Applies to Takeaway only. Dine-in and Delivery are not changed.</p>
+      </div>
+
+      <div v-if="auth.can('discount.apply')" class="card pad stack">
+        <h2>Discount limit</h2>
+        <p class="hint">The most discount (as a share of the bill) each role can give. Above this, only a higher role can. The owner is never limited. 100 means no limit.</p>
+        <div class="form-grid">
+          <label class="field"><span class="label">Cashier can give up to (%)</span>
+            <input class="input" type="number" min="0" max="100" step="0.5" inputmode="decimal" v-model="f.cashier_disc_percent" required />
+          </label>
+          <label class="field"><span class="label">Manager can give up to (%)</span>
+            <input class="input" type="number" min="0" max="100" step="0.5" inputmode="decimal" v-model="f.manager_disc_percent" required />
+          </label>
+        </div>
+        <p class="hint">Applies to a % or flat discount on the bill. It is checked on the server, so it cannot be bypassed from the screen.</p>
       </div>
 
       <div class="card pad stack">

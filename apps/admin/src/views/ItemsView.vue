@@ -15,11 +15,12 @@ const search = ref('')
 const form = ref(null)
 const removing = ref(null)
 const busy = ref(false)
+const groups = ref([])   // add-on groups of the whole menu (made on the Add-ons page)
 
 async function load() {
   loading.value = true
   try {
-    ;[items.value, cats.value] = await Promise.all([api('/items'), api('/categories')])
+    ;[items.value, cats.value, groups.value] = await Promise.all([api('/items'), api('/categories'), api('/modifier-groups')])
   } catch (e) { toast.error(e.message) } finally { loading.value = false }
 }
 onMounted(load)
@@ -38,6 +39,7 @@ function openNew() {
   form.value = {
     name: '', category_id: catFilter.value !== 'all' ? catFilter.value : (cats.value[0]?.id || ''), price: '',
     food_type: 'veg', sold_by: 'unit', outside_gst: false, description: '', sort_order: 0, outlet_price: '', available: true,
+    variants: [], group_ids: [], _optionsLoaded: true,
   }
 }
 function openEdit(i) {
@@ -46,8 +48,19 @@ function openEdit(i) {
     outside_gst: i.outside_gst, description: i.description, sort_order: i.sort_order,
     outlet_price: i.outlet_price == null ? '' : toRupees(i.outlet_price), available: i.is_available,
     _hadOutlet: i.outlet_price != null || !i.is_available,
+    variants: [], group_ids: [], _optionsLoaded: false,
   }
+  // sizes and add-ons live in their own tables: load them for this item
+  const id = i.id
+  api(`/items/${id}/options`).then((o) => {
+    if (form.value?.id !== id) return
+    form.value.variants = o.variants.map((v) => ({ id: v.id, name: v.name, price: toRupees(v.price) }))
+    form.value.group_ids = o.group_ids
+    form.value._optionsLoaded = true
+  }).catch((e) => toast.error(e.message))
 }
+const addVariant = () => form.value.variants.push({ id: '', name: '', price: '' })
+const removeVariant = (n) => form.value.variants.splice(n, 1)
 
 async function save() {
   const f = form.value
@@ -66,6 +79,12 @@ async function save() {
       await api(`/items/${id}/outlet`, {
         method: 'PUT',
         body: { price: f.outlet_price === '' ? null : toPaise(f.outlet_price), is_available: f.available },
+      })
+    }
+    if (f._optionsLoaded && (f.id || f.variants.length || f.group_ids.length)) {
+      await api(`/items/${id}/options`, {
+        method: 'PUT',
+        body: { variants: f.variants.map((v) => ({ id: v.id || '', name: v.name, price: toPaise(v.price) })), group_ids: f.group_ids },
       })
     }
     toast.ok('Item saved')
@@ -127,6 +146,8 @@ async function remove() {
                 {{ i.category_name }}
                 <span v-if="i.outside_gst"> · no GST</span>
                 <span v-if="i.outlet_price != null"> · outlet price</span>
+                <span v-if="i.variant_count"> · {{ i.variant_count }} sizes</span>
+                <span v-if="i.group_count"> · {{ i.group_count }} add-on group{{ i.group_count > 1 ? 's' : '' }}</span>
               </div>
             </div>
             <div class="bold">{{ formatINR(i.outlet_price ?? i.price) }}{{ i.sold_by === 'weight' ? ' / kg' : '' }}</div>
@@ -176,6 +197,28 @@ async function remove() {
           <span>Outside GST (alcohol or packaged goods sold at MRP)</span>
         </label>
 
+        <div v-if="form.sold_by === 'unit'" class="full sub">
+          <h3>Sizes (optional)</h3>
+          <p class="hint">For Half / Full, Small / Large and so on. Each size has its own full price. The cashier must pick one.</p>
+          <p v-if="!form._optionsLoaded" class="hint">Loading...</p>
+          <div v-for="(v, n) in form.variants" :key="n" class="opt-row">
+            <input class="input" v-model="v.name" maxlength="40" placeholder="Size name, e.g. Half" aria-label="Size name" />
+            <input class="input price" type="number" min="0" max="100000" step="0.01" inputmode="decimal" v-model="v.price" placeholder="₹ price" aria-label="Size price" required />
+            <button type="button" class="btn btn-ghost btn-sm" aria-label="Remove size" @click="removeVariant(n)">✕</button>
+          </div>
+          <button type="button" class="btn btn-outline btn-sm add" :disabled="form.variants.length >= 12 || !form._optionsLoaded" @click="addVariant">+ Add size</button>
+        </div>
+
+        <div v-if="form.sold_by === 'unit'" class="full sub">
+          <h3>Add-ons (optional)</h3>
+          <p v-if="!groups.length" class="hint">No add-on groups yet. <router-link to="/addons">Create one</router-link> (extra cheese, spice level ...), then tick it here.</p>
+          <p v-else class="hint">Tick the groups that apply to this item. Manage groups on the <router-link to="/addons">Add-ons</router-link> page.</p>
+          <label v-for="g in groups" :key="g.id" class="check">
+            <input type="checkbox" :value="g.id" v-model="form.group_ids" :disabled="!form._optionsLoaded" />
+            <span>{{ g.name }} <span class="muted small">· {{ g.modifiers.length }} options{{ g.min_select > 0 ? ', must choose' : '' }}</span></span>
+          </label>
+        </div>
+
         <div class="full sub">
           <h3>This outlet only</h3>
           <div class="form-grid">
@@ -208,6 +251,8 @@ async function remove() {
 .seg { display: grid; grid-template-columns: repeat(4, 1fr); background: var(--c-secondary); border-radius: 10px; padding: 3px; gap: 3px; }
 .seg button { border: 0; background: transparent; padding: 9px 4px; border-radius: 8px; font-weight: 600; cursor: pointer; min-height: 40px; }
 .seg button.on { background: var(--c-active); color: var(--c-on-active); }
+.opt-row { display: grid; grid-template-columns: 1fr 120px auto; gap: 8px; align-items: center; }
+.add { align-self: flex-start; }
 .sub { border-top: 1px solid var(--c-border); padding-top: 14px; display: flex; flex-direction: column; gap: 10px; }
 /* veg / non-veg is shown by SHAPE so it works in black & white */
 .dot { width: 14px; height: 14px; border: 2px solid var(--c-text); flex-shrink: 0; }

@@ -102,6 +102,7 @@ func main() {
 					registerInventory(r, d)
 					registerHR(r, d)
 					registerReports(r, d)
+					registerLoyalty(r, d)
 				})
 			})
 

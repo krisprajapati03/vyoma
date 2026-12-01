@@ -23,12 +23,21 @@ export const useCart = defineStore('cart', {
       this.activeKey = key
     },
     leave() { this.activeKey = null },
-    add(item) {
+    // opts (from the size / add-on picker): { variantId, variantName, modifierIds, modifiers: [{name, price}], price }
+    // where price is ONE piece including size and add-ons. The same item with another size or add-ons is another line.
+    add(item, opts = {}) {
       const c = this.cart
       if (!c) return
-      const found = c.lines.find((l) => l.itemId === item.id && !l.note)
+      const variantId = opts.variantId || ''
+      const mods = [...(opts.modifierIds || [])].sort().join(',')
+      const found = c.lines.find((l) => l.itemId === item.id && !l.note && (l.variantId || '') === variantId && [...(l.modifierIds || [])].sort().join(',') === mods)
       if (found) found.qty = Math.min(found.qty + 1, 99)
-      else c.lines.push({ itemId: item.id, name: item.name, price: item.price, qty: 1, note: '' })
+      else {
+        c.lines.push({
+          itemId: item.id, name: item.name, price: opts.price ?? item.price, qty: 1, note: '',
+          variantId, variantName: opts.variantName || '', modifierIds: opts.modifierIds || [], mods: opts.modifiers || [],
+        })
+      }
     },
     // items sold by weight: a NEW line each time (100 g and 500 g of the same peda are two lines)
     addWeighed(item, { weightG = 0, amount = 0 }) {

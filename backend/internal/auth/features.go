@@ -69,6 +69,7 @@ var ModulePerms = map[string][]string{
 	"inventory":   {"inventory.manage"},
 	"reports":     {"report.view"},
 	"qr_ordering": {"qr.approve"},
+	"loyalty":     {"customer.manage"},
 }
 
 // stripOffModules drops the permissions of modules the plan does not include. A module the plan does not

@@ -3,6 +3,7 @@
 package catalog
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
@@ -155,12 +156,16 @@ type item struct {
 	SortOrder    int    `json:"sort_order"`
 	SoldBy       string `json:"sold_by"`
 	IsActive     bool   `json:"is_active"`
+	VariantCount int    `json:"variant_count"`
+	GroupCount   int    `json:"group_count"`
 }
 
 func (h *Handler) ListItems(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.DB.Query(r.Context(), `
 		SELECT i.id::text, i.category_id::text, c.name, i.name, COALESCE(i.description,''), i.food_type,
-		       i.price, oi.price, COALESCE(oi.is_available,true), i.outside_gst, i.sort_order, i.is_active, i.sold_by
+		       i.price, oi.price, COALESCE(oi.is_available,true), i.outside_gst, i.sort_order, i.is_active, i.sold_by,
+		       (SELECT count(*) FROM item_variants v WHERE v.item_id=i.id AND v.is_active),
+		       (SELECT count(*) FROM item_modifier_groups x WHERE x.item_id=i.id)
 		FROM items i
 		JOIN categories c ON c.id=i.category_id
 		LEFT JOIN outlet_items oi ON oi.item_id=i.id AND oi.outlet_id::text=$2
@@ -175,7 +180,7 @@ func (h *Handler) ListItems(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var it item
 		if err := rows.Scan(&it.ID, &it.CategoryID, &it.CategoryName, &it.Name, &it.Description, &it.FoodType,
-			&it.Price, &it.OutletPrice, &it.IsAvailable, &it.OutsideGST, &it.SortOrder, &it.IsActive, &it.SoldBy); err != nil {
+			&it.Price, &it.OutletPrice, &it.IsAvailable, &it.OutsideGST, &it.SortOrder, &it.IsActive, &it.SoldBy, &it.VariantCount, &it.GroupCount); err != nil {
 			httpx.Fail(w, err)
 			return
 		}
@@ -340,6 +345,85 @@ type menuItem struct {
 	Available  bool   `json:"available"`
 	OutsideGST bool   `json:"outside_gst"`
 	SoldBy     string `json:"sold_by"`
+	// sizes (Half / Full): when there are some, the cashier MUST pick one; each carries its full price
+	Variants []variantView `json:"variants"`
+	// ids of the add-on groups of this item (the groups themselves are listed once, in "modifier_groups")
+	GroupIDs []string `json:"group_ids"`
+}
+
+// MenuOptions loads sizes and add-ons for the whole brand once (shared by the staff menu and the QR menu).
+func MenuOptions(ctx context.Context, db *pgxpool.Pool, brand string) (map[string][]variantView, map[string][]string, []groupView, error) {
+	variants := map[string][]variantView{}
+	vrows, err := db.Query(ctx, `
+		SELECT v.item_id::text, v.id::text, v.name, v.price, v.sort_order FROM item_variants v
+		JOIN items i ON i.id=v.item_id WHERE i.brand_id::text=$1 AND i.is_active AND v.is_active
+		ORDER BY v.sort_order, v.price, v.name`, brand)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for vrows.Next() {
+		var item string
+		var v variantView
+		if err := vrows.Scan(&item, &v.ID, &v.Name, &v.Price, &v.SortOrder); err != nil {
+			vrows.Close()
+			return nil, nil, nil, err
+		}
+		variants[item] = append(variants[item], v)
+	}
+	vrows.Close()
+
+	links := map[string][]string{}
+	lrows, err := db.Query(ctx, `
+		SELECT x.item_id::text, x.group_id::text FROM item_modifier_groups x
+		JOIN items i ON i.id=x.item_id WHERE i.brand_id::text=$1 AND i.is_active`, brand)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for lrows.Next() {
+		var item, g string
+		if err := lrows.Scan(&item, &g); err != nil {
+			lrows.Close()
+			return nil, nil, nil, err
+		}
+		links[item] = append(links[item], g)
+	}
+	lrows.Close()
+
+	groups := []groupView{}
+	idx := map[string]int{}
+	grows, err := db.Query(ctx, `SELECT id::text, name, min_select, max_select FROM modifier_groups WHERE brand_id::text=$1 ORDER BY sort_order, name`, brand)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for grows.Next() {
+		var g groupView
+		if err := grows.Scan(&g.ID, &g.Name, &g.MinSelect, &g.MaxSelect); err != nil {
+			grows.Close()
+			return nil, nil, nil, err
+		}
+		g.Modifiers = []modifierView{}
+		idx[g.ID] = len(groups)
+		groups = append(groups, g)
+	}
+	grows.Close()
+	mrows, err := db.Query(ctx, `
+		SELECT m.group_id::text, m.id::text, m.name, m.price FROM modifiers m JOIN modifier_groups g ON g.id=m.group_id
+		WHERE g.brand_id::text=$1 AND m.is_active ORDER BY m.sort_order, m.name`, brand)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	defer mrows.Close()
+	for mrows.Next() {
+		var gid string
+		var m modifierView
+		if err := mrows.Scan(&gid, &m.ID, &m.Name, &m.Price); err != nil {
+			return nil, nil, nil, err
+		}
+		if i, ok := idx[gid]; ok {
+			groups[i].Modifiers = append(groups[i].Modifiers, m)
+		}
+	}
+	return variants, links, groups, mrows.Err()
 }
 
 // Menu returns only what can be sold right now: active categories and items with outlet prices applied.
@@ -388,5 +472,32 @@ func (h *Handler) Menu(w http.ResponseWriter, r *http.Request) {
 		}
 		items = append(items, it)
 	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"categories": cats, "items": items})
+	irow.Close()
+
+	variants, links, groups, err := MenuOptions(ctx, h.DB, brandID(r))
+	if err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	used := map[string]bool{}
+	for i := range items {
+		items[i].Variants = variants[items[i].ID]
+		if items[i].Variants == nil {
+			items[i].Variants = []variantView{}
+		}
+		items[i].GroupIDs = links[items[i].ID]
+		if items[i].GroupIDs == nil {
+			items[i].GroupIDs = []string{}
+		}
+		for _, g := range items[i].GroupIDs {
+			used[g] = true
+		}
+	}
+	sent := []groupView{}
+	for _, g := range groups {
+		if used[g.ID] && len(g.Modifiers) > 0 {
+			sent = append(sent, g)
+		}
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"categories": cats, "items": items, "modifier_groups": sent})
 }

@@ -9,6 +9,7 @@ import HeaderControls from '@shared/ui/HeaderControls.vue'
 import NotificationBell from '@/components/NotificationBell.vue'
 import QrInbox from '@/components/QrInbox.vue'
 import ShiftModal from '@/components/ShiftModal.vue'
+import PrintSettings from '@/components/PrintSettings.vue'
 
 const route = useRoute()
 const auth = useAuth()
@@ -16,6 +17,7 @@ const cart = useCart()
 const live = useLive()
 const shift = useShift()
 const showShift = ref(false)
+const showPrint = ref(false)
 
 const titles = { '/pos': 'POS', '/waiter': 'Waiter', '/kitchen': 'Kitchen' }
 const hasShift = computed(() => auth.can('shift.manage'))
@@ -40,12 +42,16 @@ function beforeLogout() {
         <span class="lbl-long">{{ shift.isOpen ? 'Shift open' : 'Open shift' }}</span><span class="lbl-short">Shift</span>
       </button>
       <span class="spacer" />
+      <button class="btn btn-ghost btn-sm" title="Printer settings" aria-label="Printer settings" @click="showPrint = true">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V3h12v6M6 18H4a1 1 0 0 1-1-1v-6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6a1 1 0 0 1-1 1h-2M6 14h12v7H6z" /></svg>
+      </button>
       <QrInbox v-if="auth.can('qr.approve')" />
       <NotificationBell />
       <HeaderControls @before-logout="beforeLogout" />
     </header>
     <main class="main"><router-view /></main>
     <ShiftModal v-if="showShift" @close="showShift = false" />
+    <PrintSettings v-if="showPrint" @close="showPrint = false" />
   </div>
 </template>
 

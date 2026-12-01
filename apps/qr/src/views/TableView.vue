@@ -10,7 +10,9 @@ import { api } from '@shared/api/client'
 import { useToast } from '@shared/stores/toast'
 import { formatINR } from '@shared/api/money'
 import { formatWeight } from '@shared/api/weight'
+import { lineExtras } from '@shared/api/lineText'
 import Modal from '@shared/ui/Modal.vue'
+import ItemOptions from '@shared/ui/ItemOptions.vue'
 
 const route = useRoute()
 const toast = useToast()
@@ -56,20 +58,30 @@ const ended = computed(() => wasActive.value && sess.value?.state === 'none')
 const bill = computed(() => sess.value?.bill)
 
 const items = computed(() => (info.value?.items || []).filter((i) => cat.value === 'all' || i.category_id === cat.value))
-const qty = (id) => lines.value.find((l) => l.id === id)?.qty || 0
+const qty = (id) => lines.value.filter((l) => l.id === id).reduce((n, l) => n + l.qty, 0)
 const count = computed(() => lines.value.reduce((n, l) => n + l.qty, 0))
 const total = computed(() => lines.value.reduce((n, l) => n + l.qty * l.price, 0))
 
-function add(i) {
-  const l = lines.value.find((x) => x.id === i.id)
-  if (l) { if (l.qty < 10) l.qty++ } else lines.value.push({ id: i.id, name: i.name, price: i.price, qty: 1 })
+// A line is an item with one size and one set of add-ons: the same dish in another size is another line.
+const hasOpts = (i) => !!(i.variants?.length || i.group_ids?.length)
+const keyOf = (id, o = {}) => id + '|' + (o.variantId || '') + '|' + [...(o.modifierIds || [])].sort().join(',')
+const optionsFor = ref(null)
+function add(i, o = {}) {
+  const key = keyOf(i.id, o)
+  const l = lines.value.find((x) => x.key === key)
+  if (l) { if (l.qty < 10) l.qty++ }
+  else lines.value.push({ key, id: i.id, name: i.name, price: o.price ?? i.price, qty: 1, variantId: o.variantId || '', variantName: o.variantName || '', modifierIds: o.modifierIds || [], mods: o.modifiers || [] })
 }
-function dec(i) {
-  const idx = lines.value.findIndex((x) => x.id === i.id)
+function addWithOptions(o) { add(optionsFor.value, o); optionsFor.value = null }
+const tapAdd = (i) => (hasOpts(i) ? (optionsFor.value = i) : add(i))
+const inc = (l) => { if (l.qty < 10) l.qty++ }
+function dec(l) { // l is a cart line, or a plain item (an item without options has exactly one line)
+  const idx = lines.value.findIndex((x) => x.key === (l.key || keyOf(l.id)))
   if (idx < 0) return
   if (lines.value[idx].qty > 1) lines.value[idx].qty--
   else lines.value.splice(idx, 1)
 }
+const fromPrice = (i) => (i.variants?.length ? Math.min(...i.variants.map((v) => v.price)) : i.price)
 
 async function join() {
   busy.value = true
@@ -83,7 +95,7 @@ async function join() {
 async function order() {
   busy.value = true
   try {
-    const r = await post('/qr/order', { items: lines.value.map((l) => ({ item_id: l.id, qty: l.qty })) })
+    const r = await post('/qr/order', { items: lines.value.map((l) => ({ item_id: l.id, qty: l.qty, ...(l.variantId ? { variant_id: l.variantId } : {}), ...(l.modifierIds.length ? { modifier_ids: l.modifierIds } : {}) })) })
     lines.value = []
     cartOpen.value = false
     toast.ok(r.status === 'new' ? 'Order sent to the kitchen' : 'Order sent. The staff will confirm it shortly')
@@ -145,7 +157,7 @@ const kotText = { pending_approval: 'Waiting for staff', new: 'Sent to kitchen',
             <h3>Your orders</h3>
             <div v-for="k in sess.orders" :key="k.no" class="kot">
               <div class="row"><b class="grow">Order #{{ k.no }}</b><span class="badge" :class="{ solid: k.status === 'ready' }">{{ kotText[k.status] || k.status }}</span></div>
-              <div v-for="(it, n) in k.items" :key="n" class="small" :class="{ void: it.status === 'void' }">{{ it.weight_g ? formatWeight(it.weight_g) : it.qty + ' ×' }} {{ it.name }}</div>
+              <div v-for="(it, n) in k.items" :key="n" class="small" :class="{ void: it.status === 'void' }">{{ it.weight_g ? formatWeight(it.weight_g) : it.qty + ' ×' }} {{ it.name }}<span v-if="lineExtras(it)" class="muted"> · {{ lineExtras(it) }}</span></div>
             </div>
             <div v-if="sess.estimate && !bill" class="est">
               <div class="row"><span class="grow muted">Items</span><span>{{ formatINR(sess.estimate.subtotal) }}</span></div>
@@ -157,7 +169,7 @@ const kotText = { pending_approval: 'Waiting for staff', new: 'Sent to kitchen',
           <!-- the bill -->
           <div v-if="bill" class="card pad stack">
             <h3>Your bill</h3>
-            <div v-for="l in bill.lines" :key="l.id" class="row small"><span class="grow">{{ l.weight_g ? formatWeight(l.weight_g) : l.qty + ' ×' }} {{ l.name }}</span><span>{{ formatINR(l.unit_price * l.qty) }}</span></div>
+            <div v-for="l in bill.lines" :key="l.id" class="row small"><span class="grow">{{ l.weight_g ? formatWeight(l.weight_g) : l.qty + ' ×' }} {{ l.name }}<span v-if="lineExtras(l)" class="muted"> · {{ lineExtras(l) }}</span></span><span>{{ formatINR(l.unit_price * l.qty) }}</span></div>
             <hr />
             <div class="row"><span class="grow">Subtotal</span><span>{{ formatINR(bill.subtotal) }}</span></div>
             <div v-if="bill.discount" class="row"><span class="grow">Discount</span><span>-{{ formatINR(bill.discount) }}</span></div>
@@ -194,13 +206,16 @@ const kotText = { pending_approval: 'Waiting for staff', new: 'Sent to kitchen',
             <div v-for="i in items" :key="i.id" class="list-row mi">
               <span class="dot" :class="i.food_type" />
               <div class="grow"><div class="title">{{ i.name }}</div><div v-if="i.description" class="small muted">{{ i.description }}</div></div>
-              <div class="bold">{{ formatINR(i.price) }}{{ i.sold_by === 'weight' ? ' / kg' : '' }}</div>
+              <div class="bold">{{ i.variants?.length ? 'from ' : '' }}{{ formatINR(fromPrice(i)) }}{{ i.sold_by === 'weight' ? ' / kg' : '' }}</div>
               <div v-if="ordering && i.sold_by === 'weight'" class="small muted">Ask staff</div>
               <div v-else-if="ordering" class="qty">
-                <template v-if="qty(i.id)">
+                <template v-if="qty(i.id) && !hasOpts(i)">
                   <button class="btn btn-secondary q" @click="dec(i)">−</button><b>{{ qty(i.id) }}</b><button class="btn btn-secondary q" @click="add(i)">+</button>
                 </template>
-                <button v-else class="btn btn-outline btn-sm" @click="add(i)">Add</button>
+                <template v-else>
+                  <b v-if="qty(i.id)">{{ qty(i.id) }}</b>
+                  <button class="btn btn-outline btn-sm" @click="tapAdd(i)">Add</button>
+                </template>
               </div>
             </div>
             <p v-if="!items.length" class="empty">Nothing here.</p>
@@ -228,10 +243,12 @@ const kotText = { pending_approval: 'Waiting for staff', new: 'Sent to kitchen',
       <template #footer><button class="btn btn-outline" @click="showJoin = null">Cancel</button><button class="btn" form="joinform" :disabled="busy">Continue</button></template>
     </Modal>
 
+    <ItemOptions v-if="optionsFor" :item="optionsFor" :groups="info.modifier_groups || []" @add="addWithOptions" @close="optionsFor = null" />
+
     <Modal v-if="cartOpen" title="Your order" @close="cartOpen = false">
       <div class="stack">
-        <div v-for="l in lines" :key="l.id" class="row"><span class="grow">{{ l.name }}</span>
-          <button class="btn btn-secondary q" @click="dec(l)">−</button><b>{{ l.qty }}</b><button class="btn btn-secondary q" @click="add(l)">+</button>
+        <div v-for="l in lines" :key="l.key" class="row"><span class="grow">{{ l.name }}<span v-if="lineExtras(l)" class="muted small"><br />{{ lineExtras(l) }}</span></span>
+          <button class="btn btn-secondary q" @click="dec(l)">−</button><b>{{ l.qty }}</b><button class="btn btn-secondary q" @click="inc(l)">+</button>
           <span class="amt">{{ formatINR(l.qty * l.price) }}</span></div>
         <div class="row bold"><span class="grow">Total (before tax)</span><span>{{ formatINR(total) }}</span></div>
         <p class="hint">The staff confirm your order, then it goes to the kitchen.</p>

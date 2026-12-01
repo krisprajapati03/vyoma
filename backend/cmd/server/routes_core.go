@@ -50,6 +50,14 @@ func registerOutletRoutes(r chi.Router, d *Deps) {
 	r.With(auth.Perm("menu.manage")).Delete("/items/{id}", cat.DeleteItem)
 	r.With(auth.Perm("menu.manage")).Put("/items/{id}/outlet", cat.SetOutletItem)
 
+	// sizes (variants) and add-ons (modifier groups)
+	r.With(auth.Perm("menu.manage")).Get("/items/{id}/options", cat.GetItemOptions)
+	r.With(auth.Perm("menu.manage")).Put("/items/{id}/options", cat.SetItemOptions)
+	r.With(auth.Perm("menu.manage")).Get("/modifier-groups", cat.ListGroups)
+	r.With(auth.Perm("menu.manage")).Post("/modifier-groups", cat.CreateGroup)
+	r.With(auth.Perm("menu.manage")).Put("/modifier-groups/{id}", cat.UpdateGroup)
+	r.With(auth.Perm("menu.manage")).Delete("/modifier-groups/{id}", cat.DeleteGroup)
+
 	r.With(tableView).Get("/areas", cat.ListAreas)
 	r.With(auth.Perm("table.manage")).Post("/areas", cat.CreateArea)
 	r.With(auth.Perm("table.manage")).Put("/areas/{id}", cat.UpdateArea)

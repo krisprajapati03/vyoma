@@ -3,9 +3,13 @@
  * 80mm (3 inch) thermal bill. Paper colors come from the palette file (--c-paper / --c-paper-ink).
  * Shows a saved bill (BillDetail from the server). Printing uses the browser dialog for now.
  */
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import { api } from '../api/client.js'
 import { formatINR } from '../api/money.js'
 import { formatWeight } from '../api/weight.js'
+import { lineExtras } from '../api/lineText.js'
+import { getPrintSettings, printBill } from '../print/agent.js'
+import { useToast } from '../stores/toast.js'
 import UpiQr from './UpiQr.vue'
 
 const props = defineProps({ detail: { type: Object, required: true } })
@@ -19,7 +23,39 @@ const paid = computed(() => b.value.status === 'paid')
 const typeLabel = computed(() => ({ dine_in: 'Dine In', takeaway: 'Takeaway', delivery: 'Delivery' }[props.detail.order_type]))
 const when = computed(() => new Date(b.value.paid_at || b.value.created_at).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' }))
 const money = (p) => formatINR(p).replace('₹', '')
-const print = () => window.print()
+const toast = useToast()
+// thermal printer (print agent) when it is switched on in Print settings, otherwise the browser print dialog
+async function print() {
+  if (!getPrintSettings().enabled) { window.print(); return }
+  const r = await printBill(props.detail)
+  if (r.ok) toast.ok('Sent to the printer')
+  else { toast.error(r.error); }
+}
+
+// ---- send the bill to the customer on WhatsApp (a link to a read-only copy of the bill)
+const waOpen = ref(false)
+const waPhone = ref('')
+const waBusy = ref(false)
+const customer = computed(() => props.detail.customer)
+const digits10 = (v) => String(v || '').replace(/\D/g, '').slice(-10)
+async function whatsapp(fromInput) {
+  // the number on the bill (customer added by the cashier) is used first; otherwise ask for it
+  const phone = digits10(customer.value?.phone || waPhone.value)
+  if (phone.length !== 10) {
+    if (fromInput) toast.error('Enter the 10 digit mobile number')
+    waOpen.value = true
+    return
+  }
+  waBusy.value = true
+  try {
+    const { path } = await api(`/bills/${b.value.id}/share`, { method: 'POST' })
+    const link = location.origin + path
+    const points = customer.value?.points_earned ? `\nYou earned ${customer.value.points_earned} points (balance ${customer.value.points}).` : ''
+    const text = `Thank you for visiting ${o.value.name}!\nYour bill ${b.value.invoice_no}: ${formatINR(b.value.grand_total)}${points}\n${link}`
+    window.open(`https://wa.me/91${phone}?text=${encodeURIComponent(text)}`, '_blank', 'noopener')
+    waOpen.value = false
+  } catch (e) { toast.error(e.message) } finally { waBusy.value = false }
+}
 const method = (m) => ({ cash: 'Cash', upi: 'UPI', card: 'Card', other: 'Other' }[m] || m)
 </script>
 
@@ -30,7 +66,12 @@ const method = (m) => ({ cash: 'Cash', upi: 'UPI', card: 'Card', other: 'Other' 
         <strong>Bill {{ b.invoice_no }}</strong>
         <span class="spacer" />
         <button class="btn btn-outline btn-sm" @click="emit('close')">Close</button>
+        <button class="btn btn-outline btn-sm" :disabled="waBusy" @click="whatsapp()">WhatsApp</button>
         <button class="btn btn-sm" @click="print">Print</button>
+      </div>
+      <div v-if="waOpen" class="wa">
+        <input class="input" type="tel" inputmode="numeric" maxlength="14" v-model="waPhone" placeholder="Customer mobile number" aria-label="Customer mobile number" @keyup.enter="whatsapp(true)" />
+        <button class="btn btn-sm" :disabled="waBusy" @click="whatsapp(true)">Send</button>
       </div>
 
       <slot name="below" />
@@ -50,7 +91,7 @@ const method = (m) => ({ cash: 'Cash', upi: 'UPI', card: 'Card', other: 'Other' 
 
           <div class="item head"><span class="n">Item</span><span class="q">Qty</span><span class="a">Amount</span></div>
           <div v-for="l in detail.lines" :key="l.id" class="item">
-            <span class="n">{{ l.name }}</span>
+            <span class="n">{{ l.name }}<span v-if="lineExtras(l)" class="x"><br />{{ lineExtras(l) }}</span></span>
             <span class="q">{{ l.weight_g ? formatWeight(l.weight_g) : l.qty }}</span>
             <span class="a">{{ money(l.unit_price * l.qty) }}</span>
           </div>
@@ -58,6 +99,7 @@ const method = (m) => ({ cash: 'Cash', upi: 'UPI', card: 'Card', other: 'Other' 
 
           <div class="between"><span>Subtotal</span><span>{{ money(b.subtotal) }}</span></div>
           <div v-if="b.discount_amount" class="between"><span>Discount</span><span>-{{ money(b.discount_amount) }}</span></div>
+          <div v-if="b.loyalty_amount" class="between"><span>Loyalty points ({{ b.loyalty_points }})</span><span>-{{ money(b.loyalty_amount) }}</span></div>
           <div v-if="b.service_charge" class="between"><span>Service Charge</span><span>{{ money(b.service_charge) }}</span></div>
           <template v-if="isTax">
             <div class="between small"><span>CGST @{{ half }}%</span><span>{{ money(b.cgst) }}</span></div>
@@ -77,6 +119,7 @@ const method = (m) => ({ cash: 'Cash', upi: 'UPI', card: 'Card', other: 'Other' 
             <UpiQr :upi-id="o.upi_id" :name="o.name" :amount="b.grand_total" :note="'Bill ' + b.invoice_no" :size="128" />
             <div class="center small">{{ o.upi_id }}</div>
           </div>
+          <div v-if="customer?.points_earned" class="center small mt">You earned {{ customer.points_earned }} points. Balance: {{ customer.points }}</div>
           <div class="center small mt">Thank you! Visit again.</div>
           <div v-if="isTax" class="center tiny">SAC 996331 · Restaurant service</div>
         </div>
@@ -107,6 +150,8 @@ hr { border: 0; border-top: 1px dashed var(--c-paper-ink); margin: 6px 0; }
 hr.solid { border-top-style: solid; }
 .item { display: grid; grid-template-columns: 1fr 46px 64px; gap: 4px; }
 .item .q { text-align: center; }
+.item .x { font-size: 10px; opacity: .85; }
+.wa { display: flex; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--c-border); }
 .item .a { text-align: right; }
 .item.head { font-weight: 700; }
 .qr { display: flex; flex-direction: column; align-items: center; gap: 4px; margin-top: 6px; }

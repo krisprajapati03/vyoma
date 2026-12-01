@@ -16,4 +16,7 @@ func registerPublic(r chi.Router, d *Deps) {
 		r.Post("/order", q.PlaceOrder)
 		r.Post("/request-bill", q.RequestBill)
 	})
+
+	// a bill shared with the customer on WhatsApp: a long secret token in the link, read-only page
+	r.Get("/public/bill/{token}", d.Orders.PublicBill)
 }

@@ -35,7 +35,7 @@ The apps are SEPARATE: separate code, separate login, separate session, separate
    Do not add roles or edit `role_permissions`. Permissions that exist:
    `panel.admin|pos|waiter|kitchen, order.create, order.void, discount.apply, bill.generate, bill.reprint,
    kitchen.view, qr.approve, table.view, table.manage, menu.manage, staff.manage, settings.manage, report.view,
-   inventory.manage, expense.manage, hr.manage, salary.manage, shift.manage`.
+   inventory.manage, expense.manage, hr.manage, salary.manage, shift.manage, order.cancel, customer.manage`.
    Who has what: owner = all admin ones incl. `salary.manage` + `settings.manage`; manager = admin app minus
    `salary.manage`/`settings.manage`; cashier = pos; waiter = waiter; kitchen = kitchen. Owner and manager open the
    Admin app only.
@@ -60,6 +60,19 @@ The apps are SEPARATE: separate code, separate login, separate session, separate
 - Run `gofmt -w`, `go vet ./...`, `go build ./...` before you finish. Add Go tests for pure logic.
 - After a paid bill the core calls `hooks.AfterPaid` functions inside the payment transaction (see
   `internal/hooks`). A module appends its function in its register function.
+
+## Features added later (read before touching them)
+
+- **Sizes + add-ons**: `item_variants` (full price per size), `modifier_groups`/`modifiers` (brand-wide, ticked per item).
+  `order_items.unit_price` is ONE piece **including** size and add-ons (`modifiers_total` stays 0), so `qty * unit_price`
+  is the line total everywhere. Validation lives in `orders.resolveOptions` (used by staff and QR orders alike).
+- **Discount limit**: `outlets.cashier_max_discount_bp / manager_max_discount_bp`, owner unlimited, checked in `GenerateBill`.
+- **Loyalty** (`internal/loyalty`, plan module `loyalty`, permission `customer.manage`): customers are per brand (mobile number);
+  points are redeemed inside the payment transaction (`loyalty.Redeem`) and earned by the `hooks.AfterPaid` hook.
+  A redemption is a separate bill line (`bills.loyalty_points / loyalty_amount`), not part of `discount_amount`.
+- **WhatsApp bill**: `POST /bills/{id}/share` makes a secret link, `GET /api/public/bill/{token}` is a server-made read-only page.
+- **Thermal printing**: `backend/cmd/printagent` (a small exe on the counter PC) + `shared/print/*` (ESC/POS built in the browser).
+  Settings are per computer (localStorage), edited in POS > printer icon.
 
 ## Database
 

@@ -17,6 +17,7 @@ type Ticket struct {
 	Source    string     `json:"source"`
 	OrderID   string     `json:"order_id"`
 	Label     string     `json:"label"`
+	OrderType string     `json:"order_type"`
 	CreatedAt time.Time  `json:"created_at"`
 	Items     []ItemView `json:"items"`
 }
@@ -52,6 +53,7 @@ func (h *Handler) Tickets(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		t.Label = label(otype, tname, no)
+		t.OrderType = otype
 		t.Items = []ItemView{}
 		idx[t.ID] = len(out)
 		ids = append(ids, t.ID)
@@ -60,7 +62,7 @@ func (h *Handler) Tickets(w http.ResponseWriter, r *http.Request) {
 	rows.Close()
 	if len(ids) > 0 {
 		irows, err := h.DB.Query(r.Context(), `
-			SELECT id::text, kot_id::text, item_id::text, name, quantity, unit_price, COALESCE(note,''), status, COALESCE(void_reason,''), outside_gst, weight_g
+			SELECT id::text, kot_id::text, item_id::text, name, quantity, unit_price, COALESCE(note,''), status, COALESCE(void_reason,''), outside_gst, weight_g, COALESCE(variant_name,''), modifiers
 			FROM order_items WHERE kot_id::text = ANY($1) ORDER BY created_at, id`, ids)
 		if err != nil {
 			httpx.Fail(w, err)
@@ -69,7 +71,7 @@ func (h *Handler) Tickets(w http.ResponseWriter, r *http.Request) {
 		defer irows.Close()
 		for irows.Next() {
 			var it ItemView
-			if err := irows.Scan(&it.ID, &it.KotID, &it.ItemID, &it.Name, &it.Qty, &it.UnitPrice, &it.Note, &it.Status, &it.VoidReason, &it.OutsideGST, &it.WeightG); err != nil {
+			if err := irows.Scan(&it.ID, &it.KotID, &it.ItemID, &it.Name, &it.Qty, &it.UnitPrice, &it.Note, &it.Status, &it.VoidReason, &it.OutsideGST, &it.WeightG, &it.VariantName, &it.Modifiers); err != nil {
 				httpx.Fail(w, err)
 				return
 			}

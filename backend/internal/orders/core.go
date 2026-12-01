@@ -76,6 +76,16 @@ type ItemView struct {
 	VoidReason string  `json:"void_reason,omitempty"`
 	OutsideGST bool    `json:"outside_gst"`
 	WeightG    *int    `json:"weight_g,omitempty"` // grams, for items sold by weight
+	// Chosen size (Half / Full) and add-ons. UnitPrice ALREADY includes both (the price of one piece as billed),
+	// so qty * UnitPrice stays the line total everywhere; these two are only for showing / printing.
+	VariantName string    `json:"variant_name,omitempty"`
+	Modifiers   []ModView `json:"modifiers,omitempty"`
+}
+
+// ModView is one add-on on an order line, copied at order time (later menu changes never alter old orders).
+type ModView struct {
+	Name  string `json:"name"`
+	Price int64  `json:"price"`
 }
 
 type KotView struct {
@@ -107,6 +117,8 @@ type BillView struct {
 	DiscountType    string        `json:"discount_type"`
 	DiscountValue   int64         `json:"discount_value"`
 	DiscountAmount  int64         `json:"discount_amount"`
+	LoyaltyPoints   int64         `json:"loyalty_points"` // points redeemed on this bill
+	LoyaltyAmount   int64         `json:"loyalty_amount"` // the discount they gave, paise
 	ServiceCharge   int64         `json:"service_charge"`
 	TaxableValue    int64         `json:"taxable_value"`
 	CGST            int64         `json:"cgst"`
@@ -188,7 +200,7 @@ func loadOrder(ctx context.Context, d dbq, outletID, orderID string) (*OrderView
 
 	irows, err := d.Query(ctx, `
 		SELECT id::text, kot_id::text, item_id::text, name, quantity, unit_price, COALESCE(note,''), status,
-		       COALESCE(void_reason,''), outside_gst, weight_g
+		       COALESCE(void_reason,''), outside_gst, weight_g, COALESCE(variant_name,''), modifiers
 		FROM order_items WHERE order_id::text=$1 ORDER BY created_at, id`, orderID)
 	if err != nil {
 		return nil, err
@@ -196,7 +208,7 @@ func loadOrder(ctx context.Context, d dbq, outletID, orderID string) (*OrderView
 	defer irows.Close()
 	for irows.Next() {
 		var it ItemView
-		if err := irows.Scan(&it.ID, &it.KotID, &it.ItemID, &it.Name, &it.Qty, &it.UnitPrice, &it.Note, &it.Status, &it.VoidReason, &it.OutsideGST, &it.WeightG); err != nil {
+		if err := irows.Scan(&it.ID, &it.KotID, &it.ItemID, &it.Name, &it.Qty, &it.UnitPrice, &it.Note, &it.Status, &it.VoidReason, &it.OutsideGST, &it.WeightG, &it.VariantName, &it.Modifiers); err != nil {
 			return nil, err
 		}
 		if it.Status == "active" {
@@ -225,12 +237,12 @@ func loadBill(ctx context.Context, d dbq, where string, arg string) (*BillView, 
 	var dt *string
 	err := d.QueryRow(ctx, `
 		SELECT o.id::text, o.invoice_no, o.document_type, o.status, o.tax_mode, o.gst_rate_bp, o.price_mode, o.service_charge_bp,
-		       o.subtotal, o.discount_type, o.discount_value, o.discount_amount, o.service_charge, o.taxable_value,
+		       o.subtotal, o.discount_type, o.discount_value, o.discount_amount, o.loyalty_points, o.loyalty_amount, o.service_charge, o.taxable_value,
 		       o.cgst, o.sgst, o.non_gst_amount, o.round_off, o.grand_total, o.created_at, o.paid_at
 		FROM bills o WHERE `+strings.Replace(where, "o.order_id", "o.order_id", 1)+` AND o.status <> 'void'
 		ORDER BY o.created_at DESC LIMIT 1`, arg).
 		Scan(&b.ID, &b.InvoiceNo, &b.DocumentType, &b.Status, &b.TaxMode, &b.GSTRateBP, &b.PriceMode, &b.ServiceChargeBP,
-			&b.Subtotal, &dt, &b.DiscountValue, &b.DiscountAmount, &b.ServiceCharge, &b.TaxableValue,
+			&b.Subtotal, &dt, &b.DiscountValue, &b.DiscountAmount, &b.LoyaltyPoints, &b.LoyaltyAmount, &b.ServiceCharge, &b.TaxableValue,
 			&b.CGST, &b.SGST, &b.NonGSTAmount, &b.RoundOff, &b.GrandTotal, &b.CreatedAt, &b.PaidAt)
 	if err != nil {
 		return nil, err
@@ -259,6 +271,9 @@ type ItemReq struct {
 	ItemID string `json:"item_id"`
 	Qty    int    `json:"qty"`
 	Note   string `json:"note"`
+	// size and add-ons chosen for the line (ids from the menu; names and prices are read from the database)
+	VariantID   string   `json:"variant_id"`
+	ModifierIDs []string `json:"modifier_ids"`
 	// items sold by weight: give EITHER the grams OR the amount in paise ("Rs 100 worth")
 	WeightG int   `json:"weight_g"`
 	Amount  int64 `json:"amount"`
@@ -300,8 +315,155 @@ func validateItems(items []ItemReq, maxLines, maxQty int) error {
 		if len(items[i].Note) > 120 {
 			return userErr(400, "item note is too long")
 		}
+		if items[i].VariantID != "" && !isUUID(items[i].VariantID) {
+			return userErr(400, "invalid size")
+		}
+		if len(items[i].ModifierIDs) > 20 {
+			return userErr(400, "too many add-ons on one item")
+		}
+		for _, m := range items[i].ModifierIDs {
+			if !isUUID(m) {
+				return userErr(400, "invalid add-on")
+			}
+		}
 	}
 	return nil
+}
+
+// lineOpt is the resolved size / add-ons of one order line.
+type lineOpt struct {
+	Variant string
+	Price   int64 // price of ONE piece incl. size and add-ons (paise); 0 when the line has no size/add-ons
+	HasOpts bool
+	Mods    []ModView
+}
+
+// resolveOptions checks the size and add-ons of every line against the database and returns, per line (same
+// order as items), the price of one piece. A size is REQUIRED when the item has sizes; add-ons must belong to the
+// item and respect each group's minimum / maximum. Prices always come from the database.
+func resolveOptions(ctx context.Context, d dbq, brandID string, items []ItemReq, prices map[string]priced) ([]lineOpt, error) {
+	out := make([]lineOpt, len(items))
+	ids := make([]string, 0, len(items))
+	for _, it := range items {
+		ids = append(ids, it.ItemID)
+	}
+
+	type vrow struct {
+		Name  string
+		Price int64
+	}
+	variants := map[string]map[string]vrow{} // item -> variant id -> row
+	vrows, err := d.Query(ctx, `
+		SELECT v.item_id::text, v.id::text, v.name, v.price FROM item_variants v
+		JOIN items i ON i.id=v.item_id WHERE v.item_id::text = ANY($1) AND i.brand_id::text=$2 AND v.is_active`, ids, brandID)
+	if err != nil {
+		return nil, err
+	}
+	for vrows.Next() {
+		var item, id string
+		var v vrow
+		if err := vrows.Scan(&item, &id, &v.Name, &v.Price); err != nil {
+			vrows.Close()
+			return nil, err
+		}
+		if variants[item] == nil {
+			variants[item] = map[string]vrow{}
+		}
+		variants[item][id] = v
+	}
+	vrows.Close()
+
+	type grp struct {
+		Name     string
+		Min, Max int
+	}
+	type mrow struct {
+		Name, Group string
+		Price       int64
+	}
+	groups := map[string]map[string]grp{}  // item -> group id -> group
+	mods := map[string]mrow{}              // modifier id -> row (only modifiers of groups attached to a requested item)
+	modGroupItems := map[string][]string{} // modifier id -> items it is allowed on
+	mrows, err := d.Query(ctx, `
+		SELECT x.item_id::text, g.id::text, g.name, g.min_select, g.max_select, m.id::text, m.name, m.price
+		FROM item_modifier_groups x
+		JOIN modifier_groups g ON g.id=x.group_id AND g.brand_id::text=$2
+		JOIN modifiers m ON m.group_id=g.id AND m.is_active
+		WHERE x.item_id::text = ANY($1)`, ids, brandID)
+	if err != nil {
+		return nil, err
+	}
+	for mrows.Next() {
+		var item, gid, gname, mid, mname string
+		var gmin, gmax int
+		var mprice int64
+		if err := mrows.Scan(&item, &gid, &gname, &gmin, &gmax, &mid, &mname, &mprice); err != nil {
+			mrows.Close()
+			return nil, err
+		}
+		if groups[item] == nil {
+			groups[item] = map[string]grp{}
+		}
+		groups[item][gid] = grp{Name: gname, Min: gmin, Max: gmax}
+		mods[mid] = mrow{Name: mname, Group: gid, Price: mprice}
+		modGroupItems[mid] = append(modGroupItems[mid], item)
+	}
+	mrows.Close()
+
+	for i, it := range items {
+		pr := prices[it.ItemID]
+		o := lineOpt{Price: pr.Price}
+		vs := variants[it.ItemID]
+		switch {
+		case len(vs) > 0:
+			v, ok := vs[it.VariantID]
+			if !ok {
+				if it.VariantID != "" {
+					return nil, userErr(400, "that size is not available for %s", pr.Name)
+				}
+				return nil, userErr(400, "choose a size for %s", pr.Name)
+			}
+			o.Variant, o.Price, o.HasOpts = v.Name, v.Price, true
+		case it.VariantID != "":
+			return nil, userErr(400, "%s has no sizes", pr.Name)
+		}
+
+		if pr.SoldBy == "weight" && (it.VariantID != "" || len(it.ModifierIDs) > 0) {
+			return nil, userErr(400, "%s is sold by weight and has no sizes or add-ons", pr.Name)
+		}
+		picked := map[string]int{} // group id -> how many chosen
+		seen := map[string]bool{}
+		for _, mid := range it.ModifierIDs {
+			m, ok := mods[mid]
+			allowed := false
+			for _, itm := range modGroupItems[mid] {
+				if itm == it.ItemID {
+					allowed = true
+				}
+			}
+			if !ok || !allowed {
+				return nil, userErr(400, "an add-on is not available for %s", pr.Name)
+			}
+			if seen[mid] {
+				return nil, userErr(400, "the same add-on was chosen twice for %s", pr.Name)
+			}
+			seen[mid] = true
+			picked[m.Group]++
+			o.Mods = append(o.Mods, ModView{Name: m.Name, Price: m.Price})
+			o.Price += m.Price
+			o.HasOpts = true
+		}
+		for gid, g := range groups[it.ItemID] {
+			if picked[gid] < g.Min {
+				return nil, userErr(400, "choose %s for %s", g.Name, pr.Name)
+			}
+			if picked[gid] > g.Max {
+				return nil, userErr(400, "too many choices in %s for %s (max %d)", g.Name, pr.Name, g.Max)
+			}
+		}
+		out[i] = o
+	}
+	return out, nil
 }
 
 func isUUID(s string) bool {
@@ -395,6 +557,10 @@ func CreateKOT(ctx context.Context, tx pgx.Tx, p KOTParams) (*KOTResult, error) 
 	if err != nil {
 		return nil, err
 	}
+	opts, err := resolveOptions(ctx, tx, p.BrandID, p.Items, prices)
+	if err != nil {
+		return nil, err
+	}
 	res := &KOTResult{}
 	var orderID string
 	var orderNo int
@@ -461,9 +627,17 @@ func CreateKOT(ctx context.Context, tx pgx.Tx, p KOTParams) (*KOTResult, error) 
 		}
 	}
 
-	for _, it := range p.Items {
+	for idx, it := range p.Items {
 		pr := prices[it.ItemID]
 		unit, qty := pr.Price, it.Qty
+		opt := opts[idx]
+		if opt.HasOpts {
+			unit = opt.Price // size + add-ons already included; weighed items never have options
+		}
+		modsJSON := opt.Mods
+		if modsJSON == nil {
+			modsJSON = []ModView{}
+		}
 		var weight *int
 		var rate *int64
 		if pr.SoldBy == "weight" {
@@ -491,9 +665,9 @@ func CreateKOT(ctx context.Context, tx pgx.Tx, p KOTParams) (*KOTResult, error) 
 			return nil, userErr(400, "%s is not sold by weight", pr.Name)
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO order_items (order_id, kot_id, item_id, name, unit_price, quantity, outside_gst, note, added_by, created_at, weight_g, rate_per_kg)
-			VALUES ($1::uuid,$2::uuid,$3::uuid,$4,$5,$6,$7,NULLIF($8,''),$9::uuid, clock_timestamp(), $10, $11)`,
-			orderID, res.KotID, it.ItemID, pr.Name, unit, qty, pr.OutsideGST, it.Note, p.UserID, weight, rate); err != nil {
+			INSERT INTO order_items (order_id, kot_id, item_id, name, unit_price, quantity, outside_gst, note, added_by, created_at, weight_g, rate_per_kg, variant_name, modifiers)
+			VALUES ($1::uuid,$2::uuid,$3::uuid,$4,$5,$6,$7,NULLIF($8,''),$9::uuid, clock_timestamp(), $10, $11, NULLIF($12,''), $13)`,
+			orderID, res.KotID, it.ItemID, pr.Name, unit, qty, pr.OutsideGST, it.Note, p.UserID, weight, rate, opt.Variant, modsJSON); err != nil {
 			return nil, err
 		}
 		res.ItemCount += qty

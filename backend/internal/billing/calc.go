@@ -44,12 +44,16 @@ type Input struct {
 	ServiceChargeBP int // 0 = no service charge
 	DiscountType    DiscountType
 	DiscountValue   int64
+	// LoyaltyDiscount is paise taken off for redeemed points. It comes AFTER the normal discount, is shown on its own
+	// line, and is shared between the GST part and the non-GST part like any discount.
+	LoyaltyDiscount int64
 }
 
 type Result struct {
 	DocumentType   string // tax_invoice | bill_of_supply
 	Subtotal       int64
 	DiscountAmount int64
+	LoyaltyAmount  int64 // redeemed points, paise (not part of DiscountAmount)
 	ServiceCharge  int64
 	TaxableValue   int64 // value on which GST is charged (after discount, + service charge)
 	CGST           int64
@@ -104,11 +108,17 @@ func Calculate(in Input) (Result, error) {
 		return r, ErrBadDiscount
 	}
 
+	if in.LoyaltyDiscount < 0 || in.LoyaltyDiscount > r.Subtotal-r.DiscountAmount {
+		return r, ErrBadDiscount
+	}
+	r.LoyaltyAmount = in.LoyaltyDiscount
+	totalDisc := r.DiscountAmount + r.LoyaltyAmount
+
 	var discGST, discNon int64
 	if r.Subtotal > 0 {
-		discGST = roundDiv(r.DiscountAmount, gstPart, r.Subtotal)
+		discGST = roundDiv(totalDisc, gstPart, r.Subtotal)
 	}
-	discNon = r.DiscountAmount - discGST
+	discNon = totalDisc - discGST
 	netGST := gstPart - discGST
 	r.NonGSTAmount = nonGSTPart - discNon
 

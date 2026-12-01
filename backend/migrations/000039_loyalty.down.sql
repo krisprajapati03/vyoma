@@ -1,0 +1,10 @@
+ALTER TABLE bills  DROP COLUMN IF EXISTS loyalty_amount;
+ALTER TABLE bills  DROP COLUMN IF EXISTS loyalty_points;
+ALTER TABLE orders DROP COLUMN IF EXISTS customer_id;
+ALTER TABLE brands DROP COLUMN IF EXISTS loyalty_max_redeem_bp;
+ALTER TABLE brands DROP COLUMN IF EXISTS loyalty_min_redeem;
+ALTER TABLE brands DROP COLUMN IF EXISTS loyalty_point_value;
+ALTER TABLE brands DROP COLUMN IF EXISTS loyalty_earn_per_100;
+ALTER TABLE brands DROP COLUMN IF EXISTS loyalty_enabled;
+DROP TABLE IF EXISTS loyalty_ledger;
+DROP TABLE IF EXISTS customers;

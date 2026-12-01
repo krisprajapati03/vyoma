@@ -4,16 +4,38 @@ import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { api } from '@shared/api/client'
 import { useToast } from '@shared/stores/toast'
 import { lineQty } from '@shared/api/weight'
+import { lineExtras } from '@shared/api/lineText'
+import { getPrintSettings, printKot } from '@shared/print/agent'
+import { useAuth } from '@/stores/auth'
 import { onLive } from '@/stores/live'
 
 const toast = useToast()
+const auth = useAuth()
 const tickets = ref([])
+const printed = new Set()   // KOTs already sent to the printer from this screen (never print twice)
+let firstLoad = true
 const loading = ref(true)
 const now = ref(Date.now())
 const col = ref('new')   // phone: which column is shown
 
 async function load() {
-  try { tickets.value = await api('/kitchen/tickets') } catch (e) { if (loading.value) toast.error(e.message) } finally { loading.value = false }
+  try {
+    tickets.value = await api('/kitchen/tickets')
+    autoPrint()
+  } catch (e) { if (loading.value) toast.error(e.message) } finally { loading.value = false }
+}
+// Print settings > "Print KOTs automatically": the kitchen computer prints a KOT the moment it arrives.
+// Tickets already there when the screen opens are marked as printed, so opening the screen never reprints old ones.
+async function autoPrint() {
+  const s = getPrintSettings()
+  const fresh = tickets.value.filter((t) => t.status === 'new' && !printed.has(t.id))
+  fresh.forEach((t) => printed.add(t.id))
+  if (firstLoad) { firstLoad = false; return }
+  if (!s.enabled || !s.autoPrintKot) return
+  for (const t of fresh) {
+    const r = await printKot(t, { label: t.label, outletName: auth.outlet?.name || '', orderType: t.order_type })
+    if (!r.ok) toast.error('KOT #' + t.no + ' did not print: ' + r.error)
+  }
 }
 async function move(t, status) {
   const before = t.status
@@ -64,6 +86,7 @@ onBeforeUnmount(() => { offs.forEach((f) => f()); clearInterval(timer); clearInt
           <ul class="items">
             <li v-for="i in t.items" :key="i.id" :class="{ void: i.status === 'void' }">
               <b>{{ lineQty(i) }}</b> {{ i.name }}
+              <div v-if="lineExtras(i)" class="extras">{{ lineExtras(i) }}</div>
               <div v-if="i.note" class="note">“{{ i.note }}”</div>
               <span v-if="i.status === 'void'" class="small"> — cancelled</span>
             </li>
@@ -91,6 +114,7 @@ onBeforeUnmount(() => { offs.forEach((f) => f()); clearInterval(timer); clearInt
 .lbl { font-size: 18px; }
 .mins { white-space: nowrap; }
 .items { margin: 4px 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 16px; }
+.extras { font-size: 14px; color: var(--c-text-muted); }
 .note { font-size: 13px; color: var(--c-text-muted); font-style: italic; }
 .void { text-decoration: line-through; color: var(--c-text-faint); }
 .btns .btn { min-height: 46px; font-size: 15px; }

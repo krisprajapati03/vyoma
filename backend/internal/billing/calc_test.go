@@ -91,3 +91,24 @@ func TestFlatDiscountCappedAndBadDiscount(t *testing.T) {
 		t.Fatal("expected error for >100% discount")
 	}
 }
+
+func TestLoyaltyDiscountIsSeparateAndTaxedAfterDiscount(t *testing.T) {
+	// 1000.00 less 10% = 100.00 discount, then 50.00 from points: taxable 850.00, GST 5% = 42.50, total 892.50 -> 893.00
+	r, err := Calculate(Input{
+		Lines: []Line{{Amount: 100000}}, TaxMode: TaxRegularGST, GSTRateBP: 500, PriceMode: PriceExclusive,
+		DiscountType: DiscountPercent, DiscountValue: 1000, LoyaltyDiscount: 5000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.DiscountAmount != 10000 || r.LoyaltyAmount != 5000 || r.TaxableValue != 85000 || r.CGST+r.SGST != 4250 || r.GrandTotal != 89300 {
+		t.Fatalf("unexpected %+v", r)
+	}
+}
+
+func TestLoyaltyCannotExceedBill(t *testing.T) {
+	_, err := Calculate(Input{Lines: []Line{{Amount: 10000}}, TaxMode: TaxNone, LoyaltyDiscount: 10001})
+	if err != ErrBadDiscount {
+		t.Fatalf("want ErrBadDiscount, got %v", err)
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"github.com/crew/online-pos/backend/internal/billing"
 	"github.com/crew/online-pos/backend/internal/hooks"
 	"github.com/crew/online-pos/backend/internal/httpx"
+	"github.com/crew/online-pos/backend/internal/loyalty"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -25,6 +26,15 @@ type outletInfo struct {
 	UPIID   string `json:"upi_id"`
 }
 
+// BillCustomer is the person on a bill. Points are only filled when they are a loyalty customer.
+type BillCustomer struct {
+	Name         string `json:"name"`
+	Phone        string `json:"phone"`
+	Points       int64  `json:"points"`        // balance now
+	PointsEarned int64  `json:"points_earned"` // earned on this bill
+	IsMember     bool   `json:"is_member"`
+}
+
 type BillDetail struct {
 	Bill      *BillView  `json:"bill"`
 	Outlet    outletInfo `json:"outlet"`
@@ -33,6 +43,10 @@ type BillDetail struct {
 	TableName string     `json:"table_name"`
 	OrderType string     `json:"order_type"`
 	Lines     []ItemView `json:"lines"` // active lines only
+	// who the bill is for (if the cashier added a customer or typed a number); used for loyalty points and WhatsApp
+	Customer *BillCustomer `json:"customer,omitempty"`
+	// GenerateBill only: the most discount (basis points of the bill) the signed-in user may give
+	DiscountLimitBP *int `json:"discount_limit_bp,omitempty"`
 }
 
 func billDetail(ctx context.Context, d dbq, outletID, billID string) (*BillDetail, error) {
@@ -55,7 +69,7 @@ func billDetail(ctx context.Context, d dbq, outletID, billID string) (*BillDetai
 	}
 	bd.Label = label(bd.OrderType, bd.TableName, no)
 	rows, err := d.Query(ctx, `
-		SELECT id::text, kot_id::text, item_id::text, name, quantity, unit_price, COALESCE(note,''), status, '', outside_gst, weight_g
+		SELECT id::text, kot_id::text, item_id::text, name, quantity, unit_price, COALESCE(note,''), status, '', outside_gst, weight_g, COALESCE(variant_name,''), modifiers
 		FROM order_items WHERE order_id::text=$1 AND status='active' ORDER BY created_at, id`, bd.OrderID)
 	if err != nil {
 		return nil, err
@@ -63,12 +77,31 @@ func billDetail(ctx context.Context, d dbq, outletID, billID string) (*BillDetai
 	defer rows.Close()
 	for rows.Next() {
 		var it ItemView
-		if err := rows.Scan(&it.ID, &it.KotID, &it.ItemID, &it.Name, &it.Qty, &it.UnitPrice, &it.Note, &it.Status, &it.VoidReason, &it.OutsideGST, &it.WeightG); err != nil {
+		if err := rows.Scan(&it.ID, &it.KotID, &it.ItemID, &it.Name, &it.Qty, &it.UnitPrice, &it.Note, &it.Status, &it.VoidReason, &it.OutsideGST, &it.WeightG, &it.VariantName, &it.Modifiers); err != nil {
 			return nil, err
 		}
 		bd.Lines = append(bd.Lines, it)
 	}
-	return bd, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	var cu BillCustomer
+	var cid *string
+	err = d.QueryRow(ctx, `
+		SELECT COALESCE(c.name, o.customer_name, ''), COALESCE(c.phone, o.customer_phone, ''), COALESCE(c.points,0), o.customer_id::text
+		FROM orders o LEFT JOIN customers c ON c.id=o.customer_id WHERE o.id::text=$1`, bd.OrderID).Scan(&cu.Name, &cu.Phone, &cu.Points, &cid)
+	if err != nil {
+		return nil, err
+	}
+	if cu.Name != "" || cu.Phone != "" {
+		cu.IsMember = cid != nil
+		if cu.IsMember {
+			_ = d.QueryRow(ctx, `SELECT COALESCE(sum(points),0) FROM loyalty_ledger WHERE bill_id::text=$1 AND kind='earn'`, billID).Scan(&cu.PointsEarned)
+		}
+		bd.Customer = &cu
+	}
+	return bd, nil
 }
 
 type taxSettings struct {
@@ -77,7 +110,7 @@ type taxSettings struct {
 }
 
 // calcOrder prices the active lines of an order with the given tax snapshot and discount.
-func calcOrder(ctx context.Context, d dbq, orderID string, ts taxSettings, dtype string, dvalue int64) (billing.Result, error) {
+func calcOrder(ctx context.Context, d dbq, orderID string, ts taxSettings, dtype string, dvalue, loyalty int64) (billing.Result, error) {
 	rows, err := d.Query(ctx, `SELECT (unit_price + modifiers_total) * quantity, outside_gst FROM order_items WHERE order_id::text=$1 AND status='active'`, orderID)
 	if err != nil {
 		return billing.Result{}, err
@@ -96,7 +129,7 @@ func calcOrder(ctx context.Context, d dbq, orderID string, ts taxSettings, dtype
 	}
 	res, err := billing.Calculate(billing.Input{
 		Lines: lines, TaxMode: billing.TaxMode(ts.TaxMode), GSTRateBP: ts.RateBP, PriceMode: billing.PriceMode(ts.PriceMode),
-		ServiceChargeBP: ts.ServiceBP, DiscountType: billing.DiscountType(dtype), DiscountValue: dvalue,
+		ServiceChargeBP: ts.ServiceBP, DiscountType: billing.DiscountType(dtype), DiscountValue: dvalue, LoyaltyDiscount: loyalty,
 	})
 	if err != nil {
 		return res, userErr(400, "%s", err.Error())
@@ -113,6 +146,7 @@ func (h *Handler) GenerateBill(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		DiscountType  string `json:"discount_type"`
 		DiscountValue int64  `json:"discount_value"`
+		RedeemPoints  int64  `json:"redeem_points"` // loyalty points to use as discount (needs a customer on the order)
 	}
 	if !httpx.Decode(w, r, &in) {
 		return
@@ -147,10 +181,46 @@ func (h *Handler) GenerateBill(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, err)
 		return
 	}
-	res, err := calcOrder(r.Context(), tx, oid, ts, in.DiscountType, in.DiscountValue)
+	res, err := calcOrder(r.Context(), tx, oid, ts, in.DiscountType, in.DiscountValue, 0)
 	if err != nil {
 		h.fail(w, err)
 		return
+	}
+	limit, err := discountLimitBP(r.Context(), tx, outlet, c.Role)
+	if err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	if in.DiscountType != "" && res.Subtotal > 0 && res.DiscountAmount*10000 > int64(limit)*res.Subtotal {
+		httpx.Error(w, http.StatusForbidden, fmt.Sprintf("you can give at most %s%% discount. Ask the manager or owner for more", pct(limit)))
+		return
+	}
+
+	// loyalty points are an extra discount, checked against the programme rules (not against the role limit)
+	var loyaltyAmt int64
+	if in.RedeemPoints != 0 {
+		if !c.Has("customer.manage") {
+			httpx.Error(w, http.StatusForbidden, "you do not have permission to redeem points")
+			return
+		}
+		var customerID string
+		if err := tx.QueryRow(r.Context(), `SELECT COALESCE(customer_id::text,'') FROM orders WHERE id::text=$1`, oid).Scan(&customerID); err != nil {
+			httpx.Fail(w, err)
+			return
+		}
+		loyaltyAmt, err = loyalty.Quote(r.Context(), tx, c.BrandID, customerID, in.RedeemPoints, res.Subtotal-res.DiscountAmount)
+		if err != nil {
+			if ue, ok := loyalty.AsUserError(err); ok {
+				httpx.Error(w, ue.Status, ue.Msg)
+			} else {
+				httpx.Fail(w, err)
+			}
+			return
+		}
+		if res, err = calcOrder(r.Context(), tx, oid, ts, in.DiscountType, in.DiscountValue, loyaltyAmt); err != nil {
+			h.fail(w, err)
+			return
+		}
 	}
 
 	var billID string
@@ -161,10 +231,11 @@ func (h *Handler) GenerateBill(w http.ResponseWriter, r *http.Request) {
 			UPDATE bills SET document_type=$2, tax_mode=$3, gst_rate_bp=$4, price_mode=$5, service_charge_bp=$6, subtotal=$7,
 			       discount_type=NULLIF($8,''), discount_value=$9, discount_amount=$10, service_charge=$11, taxable_value=$12,
 			       cgst=$13, sgst=$14, non_gst_amount=$15, round_off=$16, grand_total=$17, generated_by=$18::uuid,
-			       discount_by=CASE WHEN $8 <> '' THEN $18::uuid END
+			       discount_by=CASE WHEN $8 <> '' THEN $18::uuid END, loyalty_points=$19, loyalty_amount=$20
 			WHERE id::text=$1`,
 			billID, res.DocumentType, ts.TaxMode, ts.RateBP, ts.PriceMode, ts.ServiceBP, res.Subtotal, in.DiscountType, in.DiscountValue,
-			res.DiscountAmount, res.ServiceCharge, res.TaxableValue, res.CGST, res.SGST, res.NonGSTAmount, res.RoundOff, res.GrandTotal, c.Subject)
+			res.DiscountAmount, res.ServiceCharge, res.TaxableValue, res.CGST, res.SGST, res.NonGSTAmount, res.RoundOff, res.GrandTotal, c.Subject,
+			in.RedeemPoints, loyaltyAmt)
 	case errors.Is(err, pgx.ErrNoRows):
 		var n int
 		if err := tx.QueryRow(r.Context(), `
@@ -178,12 +249,12 @@ func (h *Handler) GenerateBill(w http.ResponseWriter, r *http.Request) {
 		err = tx.QueryRow(r.Context(), `
 			INSERT INTO bills (order_id, outlet_id, invoice_no, document_type, tax_mode, gst_rate_bp, price_mode, service_charge_bp,
 			       subtotal, discount_type, discount_value, discount_amount, service_charge, taxable_value, cgst, sgst, non_gst_amount,
-			       round_off, grand_total, generated_by, discount_by)
+			       round_off, grand_total, generated_by, discount_by, loyalty_points, loyalty_amount)
 			VALUES ($1::uuid,$2::uuid,$3,$4,$5,$6,$7,$8,$9,NULLIF($10,''),$11,$12,$13,$14,$15,$16,$17,$18,$19,$20::uuid,
-			       CASE WHEN $10 <> '' THEN $20::uuid END) RETURNING id::text`,
+			       CASE WHEN $10 <> '' THEN $20::uuid END, $21, $22) RETURNING id::text`,
 			oid, outlet, invoice, res.DocumentType, ts.TaxMode, ts.RateBP, ts.PriceMode, ts.ServiceBP, res.Subtotal, in.DiscountType,
 			in.DiscountValue, res.DiscountAmount, res.ServiceCharge, res.TaxableValue, res.CGST, res.SGST, res.NonGSTAmount,
-			res.RoundOff, res.GrandTotal, c.Subject).Scan(&billID)
+			res.RoundOff, res.GrandTotal, c.Subject, in.RedeemPoints, loyaltyAmt).Scan(&billID)
 	}
 	if err != nil {
 		httpx.Fail(w, err)
@@ -212,6 +283,7 @@ func (h *Handler) GenerateBill(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, err)
 		return
 	}
+	bd.DiscountLimitBP = &limit
 	httpx.JSON(w, http.StatusOK, bd)
 }
 
@@ -284,13 +356,15 @@ func (h *Handler) Pay(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(r.Context())
 
-	var oid, status, dtype string
-	var dvalue int64
+	var oid, status, dtype, customerID string
+	var dvalue, loyaltyPts, loyaltyAmt int64
 	var ts taxSettings
 	err = tx.QueryRow(r.Context(), `
-		SELECT b.order_id::text, b.status, COALESCE(b.discount_type,''), b.discount_value, b.tax_mode, b.price_mode, b.gst_rate_bp, b.service_charge_bp
+		SELECT b.order_id::text, b.status, COALESCE(b.discount_type,''), b.discount_value, b.loyalty_points, b.loyalty_amount,
+		       COALESCE((SELECT o.customer_id::text FROM orders o WHERE o.id=b.order_id),''),
+		       b.tax_mode, b.price_mode, b.gst_rate_bp, b.service_charge_bp
 		FROM bills b WHERE b.id::text=$1 AND b.outlet_id::text=$2 FOR UPDATE`, bid, outlet).
-		Scan(&oid, &status, &dtype, &dvalue, &ts.TaxMode, &ts.PriceMode, &ts.RateBP, &ts.ServiceBP)
+		Scan(&oid, &status, &dtype, &dvalue, &loyaltyPts, &loyaltyAmt, &customerID, &ts.TaxMode, &ts.PriceMode, &ts.RateBP, &ts.ServiceBP)
 	if errors.Is(err, pgx.ErrNoRows) {
 		httpx.Error(w, http.StatusNotFound, "bill not found")
 		return
@@ -313,7 +387,7 @@ func (h *Handler) Pay(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// money is only ever settled against the CURRENT order, with the bill's own tax snapshot
-	res, err := calcOrder(r.Context(), tx, oid, ts, dtype, dvalue)
+	res, err := calcOrder(r.Context(), tx, oid, ts, dtype, dvalue, loyaltyAmt)
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -340,6 +414,21 @@ func (h *Handler) Pay(w http.ResponseWriter, r *http.Request) {
 	for _, p := range in.Payments {
 		if _, err := tx.Exec(r.Context(), `INSERT INTO payments (bill_id, outlet_id, method, amount, reference, received_by, shift_id)
 			VALUES ($1::uuid,$2::uuid,$3,$4,NULLIF($5,''),$6::uuid,$7::uuid)`, bid, outlet, p.Method, p.Amount, strings.TrimSpace(p.Reference), c.Subject, shiftID); err != nil {
+			httpx.Fail(w, err)
+			return
+		}
+	}
+	// redeemed points leave the customer account in the same transaction as the payment
+	if loyaltyPts > 0 {
+		if customerID == "" {
+			httpx.Error(w, http.StatusConflict, "the customer was removed from this order. Open the bill again")
+			return
+		}
+		if err := loyalty.Redeem(r.Context(), tx, bid, customerID, loyaltyPts, c.Subject); err != nil {
+			if errors.Is(err, loyalty.ErrNotEnough) {
+				httpx.Error(w, http.StatusConflict, err.Error()+". Open the bill again")
+				return
+			}
 			httpx.Fail(w, err)
 			return
 		}
@@ -570,4 +659,27 @@ func (h *Handler) FindBills(w http.ResponseWriter, r *http.Request) {
 		out = append(out, b)
 	}
 	httpx.JSON(w, http.StatusOK, out)
+}
+
+// discountLimitBP is the most discount (basis points of the bill) this role may give at this outlet.
+// The owner is never limited; the cashier and manager limits are set by the owner in Outlet settings.
+func discountLimitBP(ctx context.Context, d dbq, outletID, role string) (int, error) {
+	if role == "owner" {
+		return 10000, nil
+	}
+	col := "cashier_max_discount_bp"
+	if role == "manager" {
+		col = "manager_max_discount_bp"
+	}
+	var limit int
+	err := d.QueryRow(ctx, `SELECT `+col+` FROM outlets WHERE id::text=$1`, outletID).Scan(&limit)
+	return limit, err
+}
+
+// pct shows basis points as a percentage without trailing zeros (1050 -> "10.5", 1000 -> "10").
+func pct(bp int) string {
+	if bp%100 == 0 {
+		return fmt.Sprintf("%d", bp/100)
+	}
+	return fmt.Sprintf("%.2f", float64(bp)/100)
 }

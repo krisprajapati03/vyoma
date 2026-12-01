@@ -14,6 +14,7 @@ const base = [
   { to: '/', label: 'Dashboard', exact: true },
   { to: '/categories', label: 'Categories', perm: 'menu.manage', group: 'Setup' },
   { to: '/items', label: 'Menu items', perm: 'menu.manage', group: 'Setup' },
+  { to: '/addons', label: 'Add-ons', perm: 'menu.manage', group: 'Setup' },
   { to: '/tables', label: 'Tables', perm: 'table.manage', group: 'Setup' },
   { to: '/staff', label: 'Staff', perm: 'staff.manage', group: 'Setup' },
   { to: '/settings', label: 'Outlet & GST', perm: 'settings.manage', group: 'Setup' },
