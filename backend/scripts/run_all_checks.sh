@@ -13,6 +13,8 @@ export DATABASE_URL="postgres://pos:pos_local_pass@localhost:5433/$DB?sslmode=di
 # backend/.env may hold the real Neon URLs. Migrations use DATABASE_URL_UNPOOLED, so pin it to the test DB,
 # otherwise the test server would run migrations on the REAL database.
 export DATABASE_URL_UNPOOLED="$DATABASE_URL"
+# the check scripts keep photos in the test database, never in the real Cloudinary account
+export CLOUDINARY_CLOUD_NAME= CLOUDINARY_API_KEY= CLOUDINARY_API_SECRET=
 
 go build -o bin/server.exe ./cmd/server || exit 1
 

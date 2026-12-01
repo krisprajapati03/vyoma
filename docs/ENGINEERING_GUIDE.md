@@ -127,3 +127,11 @@ Login: `POST /api/auth/login {"email","password","app":"admin"|"pos"}` returns `
 Backend builds and vets clean; your API check script (`backend/scripts/<module>_check.sh`, curl based, prints
 ok/FAIL like `rbac_check.sh`) passes against your own database; every endpoint is permission-guarded and validated;
 the frontend builds; screens work at 390px and 1280px; no color codes outside the palette file.
+
+## Menu photos (Cloudinary)
+
+- Photos live on Cloudinary in one folder PER RESTAURANT: `pos/<restaurant-name>-<first 8 of brand id>/items/<item id>`
+  (`internal/cloudinary`). The folder is chosen by the server from the signed-in user, never from the request.
+- Env vars (backend/.env locally, Render environment in production): `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`,
+  `CLOUDINARY_API_SECRET`. The secret is never committed and never sent to a browser; uploads are signed on the server.
+- Without these vars (local dev, `run_all_checks.sh` blanks them) photos are kept in the database (`item_images.data`).
