@@ -49,6 +49,8 @@ func registerOutletRoutes(r chi.Router, d *Deps) {
 	r.With(auth.Perm("menu.manage")).Put("/items/{id}", cat.UpdateItem)
 	r.With(auth.Perm("menu.manage")).Delete("/items/{id}", cat.DeleteItem)
 	r.With(auth.Perm("menu.manage")).Put("/items/{id}/outlet", cat.SetOutletItem)
+	r.With(auth.Perm("menu.manage")).Put("/items/{id}/image", cat.SetItemImage)
+	r.With(auth.Perm("menu.manage")).Delete("/items/{id}/image", cat.DeleteItemImage)
 
 	// sizes (variants) and add-ons (modifier groups)
 	r.With(auth.Perm("menu.manage")).Get("/items/{id}/options", cat.GetItemOptions)

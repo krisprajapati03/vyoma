@@ -160,6 +160,7 @@ type menuItem struct {
 	SoldBy     string `json:"sold_by"`
 	Variants   any    `json:"variants"`  // sizes (Half / Full), each with its full price
 	GroupIDs   any    `json:"group_ids"` // add-on groups, listed once in "modifier_groups"
+	Image      string `json:"image"`     // photo link, "" = none
 }
 
 func (h *Handler) menu(r *http.Request, brandID, outletID string) ([]menuCat, []menuItem, any, error) {
@@ -216,7 +217,7 @@ func (h *Handler) menuBase(r *http.Request, brandID, outletID string) ([]menuCat
 	rows.Close()
 	items := []menuItem{}
 	irows, err := h.DB.Query(r.Context(), `
-		SELECT i.id::text, i.category_id::text, i.name, COALESCE(i.description,''), i.food_type, COALESCE(oi.price, i.price), i.sold_by
+		SELECT i.id::text, i.category_id::text, i.name, COALESCE(i.description,''), i.food_type, COALESCE(oi.price, i.price), i.sold_by, ''||`+catalog.ImageURLExpr+`
 		FROM items i JOIN categories c ON c.id=i.category_id AND c.is_active
 		LEFT JOIN outlet_items oi ON oi.item_id=i.id AND oi.outlet_id::text=$2
 		WHERE i.brand_id::text=$1 AND i.is_active AND COALESCE(oi.is_available,true) ORDER BY i.sort_order, i.name`, brandID, outletID)
@@ -226,7 +227,7 @@ func (h *Handler) menuBase(r *http.Request, brandID, outletID string) ([]menuCat
 	defer irows.Close()
 	for irows.Next() {
 		var it menuItem
-		if err := irows.Scan(&it.ID, &it.CategoryID, &it.Name, &it.Desc, &it.FoodType, &it.Price, &it.SoldBy); err != nil {
+		if err := irows.Scan(&it.ID, &it.CategoryID, &it.Name, &it.Desc, &it.FoodType, &it.Price, &it.SoldBy, &it.Image); err != nil {
 			return nil, nil, err
 		}
 		items = append(items, it)

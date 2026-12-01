@@ -3,6 +3,7 @@ import { ref, computed, onMounted } from 'vue'
 import { api } from '@shared/api/client'
 import { useToast } from '@shared/stores/toast'
 import { formatINR, toPaise, toRupees } from '@shared/api/money'
+import { shrinkPhoto } from '@shared/api/image'
 import Modal from '@shared/ui/Modal.vue'
 import ConfirmModal from '@shared/ui/ConfirmModal.vue'
 
@@ -31,6 +32,9 @@ const shown = computed(() => {
     (catFilter.value === 'all' || i.category_id === catFilter.value) && (!q || i.name.toLowerCase().includes(q)))
 })
 
+// when some items have photos, the ones without get an empty frame so names stay lined up
+const hasPhotos = computed(() => items.value.some((i) => i.image))
+
 const foodTypes = [
   { v: 'veg', t: 'Veg' }, { v: 'non_veg', t: 'Non-veg' }, { v: 'egg', t: 'Egg' }, { v: 'none', t: 'Other' },
 ]
@@ -39,7 +43,7 @@ function openNew() {
   form.value = {
     name: '', category_id: catFilter.value !== 'all' ? catFilter.value : (cats.value[0]?.id || ''), price: '',
     food_type: 'veg', sold_by: 'unit', outside_gst: false, description: '', sort_order: 0, outlet_price: '', available: true,
-    variants: [], group_ids: [], _optionsLoaded: true,
+    variants: [], group_ids: [], _optionsLoaded: true, image: '', _photo: null, _removePhoto: false,
   }
 }
 function openEdit(i) {
@@ -48,7 +52,7 @@ function openEdit(i) {
     outside_gst: i.outside_gst, description: i.description, sort_order: i.sort_order,
     outlet_price: i.outlet_price == null ? '' : toRupees(i.outlet_price), available: i.is_available,
     _hadOutlet: i.outlet_price != null || !i.is_available,
-    variants: [], group_ids: [], _optionsLoaded: false,
+    variants: [], group_ids: [], _optionsLoaded: false, image: i.image || '', _photo: null, _removePhoto: false,
   }
   // sizes and add-ons live in their own tables: load them for this item
   const id = i.id
@@ -59,6 +63,18 @@ function openEdit(i) {
     form.value._optionsLoaded = true
   }).catch((e) => toast.error(e.message))
 }
+async function pickPhoto(e) {
+  const file = e.target.files?.[0]
+  e.target.value = ''
+  if (!file) return
+  try {
+    const { base64, preview } = await shrinkPhoto(file)
+    form.value._photo = base64
+    form.value.image = preview
+    form.value._removePhoto = false
+  } catch (err) { toast.error(err.message) }
+}
+function removePhoto() { form.value._photo = null; form.value.image = ''; form.value._removePhoto = true }
 const addVariant = () => form.value.variants.push({ id: '', name: '', price: '' })
 const removeVariant = (n) => form.value.variants.splice(n, 1)
 
@@ -87,6 +103,8 @@ async function save() {
         body: { variants: f.variants.map((v) => ({ id: v.id || '', name: v.name, price: toPaise(v.price) })), group_ids: f.group_ids },
       })
     }
+    if (f._photo) await api(`/items/${id}/image`, { method: 'PUT', body: { data: f._photo } })
+    else if (f._removePhoto && f.id) await api(`/items/${id}/image`, { method: 'DELETE' })
     toast.ok('Item saved')
     form.value = null
     await load()
@@ -139,6 +157,8 @@ async function remove() {
         <p v-else-if="!shown.length" class="empty">{{ items.length ? 'No items match.' : 'No items yet. Add your first dish.' }}</p>
         <div v-else class="list">
           <div v-for="i in shown" :key="i.id" class="list-row">
+            <img v-if="i.image" class="thumb" :src="i.image" alt="" loading="lazy" />
+            <span v-else-if="hasPhotos" class="thumb none" aria-hidden="true" />
             <span class="dot" :class="i.food_type" :title="i.food_type" />
             <div class="grow">
               <div class="title">{{ i.name }}</div>
@@ -189,6 +209,19 @@ async function remove() {
             <button type="button" :class="{ on: form.sold_by === 'weight' }" @click="form.sold_by = 'weight'">By weight (price per 1 Kg)</button>
           </div>
           <span v-if="form.sold_by === 'weight'" class="hint">At billing the cashier enters the weight (100 g, 250 g, 500 g ...) or an amount, like "₹100 worth".</span>
+        </div>
+        <div class="field full"><span class="label">Photo (optional)</span>
+          <div class="photo">
+            <img v-if="form.image" class="pic" :src="form.image" alt="Item photo" />
+            <div v-else class="pic none small muted">No photo</div>
+            <div class="stack">
+              <label class="btn btn-outline btn-sm">{{ form.image ? 'Change photo' : 'Add photo' }}
+                <input type="file" accept="image/*" hidden @change="pickPhoto" />
+              </label>
+              <button v-if="form.image" type="button" class="btn btn-ghost btn-sm" @click="removePhoto">Remove</button>
+            </div>
+          </div>
+          <span class="hint">Customers see this photo on the QR menu, so they know what they are ordering. A clear, bright photo of the dish works best.</span>
         </div>
         <label class="field full"><span class="label">Description (optional)</span>
           <textarea class="input" v-model="form.description" maxlength="500" />
@@ -251,6 +284,11 @@ async function remove() {
 .seg { display: grid; grid-template-columns: repeat(4, 1fr); background: var(--c-secondary); border-radius: 10px; padding: 3px; gap: 3px; }
 .seg button { border: 0; background: transparent; padding: 9px 4px; border-radius: 8px; font-weight: 600; cursor: pointer; min-height: 40px; }
 .seg button.on { background: var(--c-active); color: var(--c-on-active); }
+.thumb.none { border-style: dashed; }
+.thumb { width: 40px; height: 40px; border-radius: 8px; object-fit: cover; flex-shrink: 0; border: 1px solid var(--c-border); }
+.photo { display: flex; align-items: center; gap: 14px; }
+.pic { width: 96px; height: 96px; border-radius: 12px; object-fit: cover; border: 1px solid var(--c-border); flex-shrink: 0; }
+.pic.none { display: grid; place-items: center; border-style: dashed; }
 .opt-row { display: grid; grid-template-columns: 1fr 120px auto; gap: 8px; align-items: center; }
 .add { align-self: flex-start; }
 .sub { border-top: 1px solid var(--c-border); padding-top: 14px; display: flex; flex-direction: column; gap: 10px; }

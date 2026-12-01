@@ -152,6 +152,26 @@ has "page shows the loyalty line" "Loyalty points"
 CODE=$(curl -s -o $OUT -w "%{http_code}" "$B/api/public/bill/aaaaaaaaaaaaaaaaaaaaaaaaaaaa"); eq "a wrong link gives 404" "$CODE" 404
 expect "waiter cannot make bill links" 403 $WAITER POST /bills/$BILL_B/share
 
+
+echo "== item photos for the QR menu =="
+JPG=$(node -e "process.stdout.write(Buffer.concat([Buffer.from([0xff,0xd8,0xff,0xe0]),Buffer.alloc(300,7)]).toString('base64'))")
+TXT=$(node -e "process.stdout.write(Buffer.from('this is not a picture, just plain text '.repeat(10)).toString('base64'))")
+node -e "process.stdout.write(JSON.stringify({data:Buffer.concat([Buffer.from([0xff,0xd8,0xff,0xe0]),Buffer.alloc(610*1024,7)]).toString('base64')}))" > .fc_big
+expect "cashier cannot upload a photo" 403 $CASHIER PUT /items/$TEA/image "{\"data\":\"$JPG\"}"
+expect "plain text refused as a photo" 400 $OWNER PUT /items/$TEA/image "{\"data\":\"$TXT\"}"
+has "message names the formats" "JPG, PNG or WebP"
+CODE=$(curl -s -o $OUT -w "%{http_code}" -X PUT "$B/api/items/$TEA/image" -H "Authorization: Bearer $OWNER" -H "X-Outlet-ID: $OUTLET" -H "$J" -d @.fc_big); rm -f .fc_big; eq "photo above 600 KB refused" "$CODE" 400
+expect "owner saves a photo" 204 $OWNER PUT /items/$TEA/image "{\"data\":\"$JPG\"}"
+call $OWNER GET /items; IMGURL=$(node -e "const a=JSON.parse(require('fs').readFileSync('$OUT','utf8'));console.log(a.find(i=>i.name==='Feat Tea').image)")
+case "$IMGURL" in /api/public/items/*/image\?v=*) ok "item list carries the photo link";; *) bad "photo link is '$IMGURL'";; esac
+CODE=$(curl -s -o $OUT -D .fc_hdr -w "%{http_code}" "$B$IMGURL"); eq "anyone can open the photo (no login)" "$CODE" 200
+grep -qi "content-type: image/jpeg" .fc_hdr && ok "served as image/jpeg" || bad "wrong content type"
+grep -qi "cache-control: public" .fc_hdr && ok "cached for a year (link changes with the photo)" || bad "no cache header"
+rm -f .fc_hdr
+call $OWNER GET /items; node -e "const a=JSON.parse(require('fs').readFileSync('$OUT','utf8'));process.exit(a.find(i=>i.name==='Feat Pizza').image===''?0:1)" && ok "an item without a photo has an empty link" || bad "pizza should have no photo"
+expect "owner removes the photo" 204 $OWNER DELETE /items/$TEA/image
+CODE=$(curl -s -o $OUT -w "%{http_code}" "$B$IMGURL"); eq "removed photo gives 404" "$CODE" 404
+CODE=$(curl -s -o $OUT -w "%{http_code}" "$B/api/public/items/00000000-0000-0000-0000-000000000000/image"); eq "unknown item photo gives 404" "$CODE" 404
 echo; echo "passed=$pass failed=$fail"
 rm -f $OUT
 [ $fail -eq 0 ]

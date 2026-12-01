@@ -157,6 +157,7 @@ type item struct {
 	SoldBy       string `json:"sold_by"`
 	IsActive     bool   `json:"is_active"`
 	VariantCount int    `json:"variant_count"`
+	Image        string `json:"image"` // photo link for the customer QR menu, "" = none
 	GroupCount   int    `json:"group_count"`
 }
 
@@ -165,7 +166,8 @@ func (h *Handler) ListItems(w http.ResponseWriter, r *http.Request) {
 		SELECT i.id::text, i.category_id::text, c.name, i.name, COALESCE(i.description,''), i.food_type,
 		       i.price, oi.price, COALESCE(oi.is_available,true), i.outside_gst, i.sort_order, i.is_active, i.sold_by,
 		       (SELECT count(*) FROM item_variants v WHERE v.item_id=i.id AND v.is_active),
-		       (SELECT count(*) FROM item_modifier_groups x WHERE x.item_id=i.id)
+		       (SELECT count(*) FROM item_modifier_groups x WHERE x.item_id=i.id),
+		       ''||`+ImageURLExpr+`
 		FROM items i
 		JOIN categories c ON c.id=i.category_id
 		LEFT JOIN outlet_items oi ON oi.item_id=i.id AND oi.outlet_id::text=$2
@@ -180,7 +182,7 @@ func (h *Handler) ListItems(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var it item
 		if err := rows.Scan(&it.ID, &it.CategoryID, &it.CategoryName, &it.Name, &it.Description, &it.FoodType,
-			&it.Price, &it.OutletPrice, &it.IsAvailable, &it.OutsideGST, &it.SortOrder, &it.IsActive, &it.SoldBy, &it.VariantCount, &it.GroupCount); err != nil {
+			&it.Price, &it.OutletPrice, &it.IsAvailable, &it.OutsideGST, &it.SortOrder, &it.IsActive, &it.SoldBy, &it.VariantCount, &it.GroupCount, &it.Image); err != nil {
 			httpx.Fail(w, err)
 			return
 		}

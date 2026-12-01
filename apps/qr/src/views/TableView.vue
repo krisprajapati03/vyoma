@@ -58,6 +58,8 @@ const ended = computed(() => wasActive.value && sess.value?.state === 'none')
 const bill = computed(() => sess.value?.bill)
 
 const items = computed(() => (info.value?.items || []).filter((i) => cat.value === 'all' || i.category_id === cat.value))
+// when any dish has a photo, dishes without one get an empty frame so the rows stay lined up
+const hasPhotos = computed(() => (info.value?.items || []).some((i) => i.image))
 const qty = (id) => lines.value.filter((l) => l.id === id).reduce((n, l) => n + l.qty, 0)
 const count = computed(() => lines.value.reduce((n, l) => n + l.qty, 0))
 const total = computed(() => lines.value.reduce((n, l) => n + l.qty * l.price, 0))
@@ -66,6 +68,7 @@ const total = computed(() => lines.value.reduce((n, l) => n + l.qty * l.price, 0
 const hasOpts = (i) => !!(i.variants?.length || i.group_ids?.length)
 const keyOf = (id, o = {}) => id + '|' + (o.variantId || '') + '|' + [...(o.modifierIds || [])].sort().join(',')
 const optionsFor = ref(null)
+const zoom = ref(null)   // item whose photo is shown big
 function add(i, o = {}) {
   const key = keyOf(i.id, o)
   const l = lines.value.find((x) => x.key === key)
@@ -140,6 +143,18 @@ const kotText = { pending_approval: 'Waiting for staff', new: 'Sent to kitchen',
       </div>
 
       <template v-else>
+        <!-- how it works: many guests have never ordered from a phone before -->
+        <details v-if="info.ordering_enabled" class="card pad guide" :open="!ordering">
+          <summary class="bold">How to order from your phone</summary>
+          <ol class="steps">
+            <li><b>Tap "Start ordering".</b> A waiter confirms your table, it takes a moment.</li>
+            <li><b>Pick your dishes.</b> Tap a photo to see it bigger. Tap <b>Add</b>, and choose a size or extras if it asks.</li>
+            <li><b>Tap "Review", then "Place order".</b> The staff confirm it and the kitchen starts cooking.</li>
+            <li><b>Want more later?</b> Just add again. When you finish, ask for the bill here and pay at the counter or by UPI.</li>
+          </ol>
+          <p class="small muted">Stuck? Call your waiter any time.</p>
+        </details>
+
         <!-- waiting for staff -->
         <div v-if="waiting" class="card pad stack">
           <h3>Waiting for the staff to approve your table…</h3>
@@ -204,6 +219,8 @@ const kotText = { pending_approval: 'Waiting for staff', new: 'Sent to kitchen',
           <p v-if="info.taxes_extra" class="hint">Prices are before GST. Tax is added on the bill.</p>
           <div class="list card">
             <div v-for="i in items" :key="i.id" class="list-row mi">
+              <button v-if="i.image" class="pic" :aria-label="'See ' + i.name" @click="zoom = i"><img :src="i.image" :alt="i.name" loading="lazy" /></button>
+              <span v-else-if="hasPhotos" class="pic none" aria-hidden="true" />
               <span class="dot" :class="i.food_type" />
               <div class="grow"><div class="title">{{ i.name }}</div><div v-if="i.description" class="small muted">{{ i.description }}</div></div>
               <div class="bold">{{ i.variants?.length ? 'from ' : '' }}{{ formatINR(fromPrice(i)) }}{{ i.sold_by === 'weight' ? ' / kg' : '' }}</div>
@@ -243,6 +260,18 @@ const kotText = { pending_approval: 'Waiting for staff', new: 'Sent to kitchen',
       <template #footer><button class="btn btn-outline" @click="showJoin = null">Cancel</button><button class="btn" form="joinform" :disabled="busy">Continue</button></template>
     </Modal>
 
+    <Modal v-if="zoom" :title="zoom.name" @close="zoom = null">
+      <div class="stack">
+        <img class="bigpic" :src="zoom.image" :alt="zoom.name" />
+        <p v-if="zoom.description" class="muted">{{ zoom.description }}</p>
+        <div class="bold">{{ zoom.variants?.length ? 'from ' : '' }}{{ formatINR(fromPrice(zoom)) }}</div>
+      </div>
+      <template v-if="ordering && zoom.sold_by !== 'weight'" #footer>
+        <button class="btn btn-outline" @click="zoom = null">Close</button>
+        <button class="btn grow" @click="tapAdd(zoom); zoom = null">Add</button>
+      </template>
+    </Modal>
+
     <ItemOptions v-if="optionsFor" :item="optionsFor" :groups="info.modifier_groups || []" @add="addWithOptions" @close="optionsFor = null" />
 
     <Modal v-if="cartOpen" title="Your order" @close="cartOpen = false">
@@ -268,6 +297,13 @@ const kotText = { pending_approval: 'Waiting for staff', new: 'Sent to kitchen',
 .chip { padding: 7px 16px; border-radius: 999px; white-space: nowrap; cursor: pointer; font-weight: 600; min-height: 38px; background: var(--c-surface); border: 1px solid var(--c-border-strong); }
 .chip.on { background: var(--c-active); color: var(--c-on-active); border-color: var(--c-active); }
 .mi .title { white-space: normal; }
+.mi { align-items: flex-start; }
+.pic { width: 76px; height: 76px; padding: 0; border: 1px solid var(--c-border); border-radius: 12px; overflow: hidden; flex-shrink: 0; cursor: pointer; background: var(--c-secondary); }
+.pic.none { border-style: dashed; cursor: default; }
+.pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.bigpic { width: 100%; max-height: 60dvh; object-fit: cover; border-radius: 12px; }
+.guide summary { cursor: pointer; }
+.steps { margin: 10px 0 6px; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
 .dot { width: 14px; height: 14px; border: 2px solid var(--c-text); flex-shrink: 0; }
 .dot.veg { border-radius: 2px; } .dot.non_veg { border-radius: 50%; background: var(--c-text); }
 .dot.egg { border-radius: 2px; background: var(--c-text-muted); } .dot.none { display: none; }
