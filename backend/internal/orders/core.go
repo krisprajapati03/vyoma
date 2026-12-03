@@ -532,7 +532,7 @@ type KOTResult struct {
 
 func nextCounter(ctx context.Context, tx pgx.Tx, table, outletID string) (int, error) {
 	var n int
-	err := tx.QueryRow(ctx, `INSERT INTO `+table+` (outlet_id, day, last) VALUES ($1::bigint, $2::date, 1)
+	err := tx.QueryRow(ctx, `INSERT INTO pos.`+table+` (outlet_id, day, last) VALUES ($1::bigint, $2::date, 1)
 		ON CONFLICT (outlet_id, day) DO UPDATE SET last = `+table+`.last + 1 RETURNING last`, outletID, today()).Scan(&n)
 	return n, err
 }
