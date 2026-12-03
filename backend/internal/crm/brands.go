@@ -29,10 +29,10 @@ func (h *Handler) ListBrands(w http.ResponseWriter, r *http.Request) {
 	limit, offset := pageParams(r, 200, 500)
 	rows, err := h.DB.Query(r.Context(), `
 		SELECT b.id::text, b.name, COALESCE(b.owner_name,''), COALESCE(b.phone,''), COALESCE(b.email,''), b.is_active, b.created_at,
-		       (SELECT count(*) FROM outlets o WHERE o.brand_id=b.id AND o.status<>'closed'),
-		       (SELECT count(*) FROM users u WHERE u.brand_id=b.id AND u.is_active),
+		       (SELECT count(*) FROM core.outlets o WHERE o.brand_id=b.id AND o.status<>'closed'),
+		       (SELECT count(*) FROM core.users u WHERE u.brand_id=b.id AND u.is_active),
 		       COALESCE(cs.plan_name,''), COALESCE(cs.eff,'none'), cs.ends_at
-		FROM brands b `+curSub+`
+		FROM core.brands b `+curSub+`
 		WHERE ($1='' OR b.name ILIKE $1 OR b.owner_name ILIKE $1 OR b.phone ILIKE $1 OR b.email ILIKE $1)
 		  AND ($2='' OR ($2='active' AND b.is_active) OR ($2='suspended' AND NOT b.is_active))
 		  AND ($3='' OR COALESCE(cs.eff,'none')=$3)
@@ -89,8 +89,8 @@ const subSelect = `
 	SELECT s.id::text, s.brand_id::text, b.name, s.plan_id::text, p.name, ` + effStatus + `, s.billing_cycle, s.starts_at, s.ends_at,
 	       CASE WHEN s.billing_cycle='yearly' THEN p.price_yearly ELSE p.price_monthly END,
 	       COALESCE(cu.name,''), s.created_at, s.extra_users
-	FROM subscriptions s JOIN plans p ON p.id=s.plan_id JOIN brands b ON b.id=s.brand_id
-	LEFT JOIN crm_users cu ON cu.id=s.created_by`
+	FROM crm.subscriptions s JOIN crm.plans p ON p.id=s.plan_id JOIN core.brands b ON b.id=s.brand_id
+	LEFT JOIN crm.users cu ON cu.id=s.created_by`
 
 type rowScanner interface{ Scan(...any) error }
 
@@ -116,14 +116,16 @@ func (h *Handler) GetBrand(w http.ResponseWriter, r *http.Request) {
 	var leadID *string
 	var leadName string
 	var maxOutlets, maxUsers *int
+	var showFoodType bool
+	_ = h.DB.QueryRow(ctx, `SELECT show_food_type FROM core.brands WHERE id=$1::bigint`, id).Scan(&showFoodType)
 	err := h.DB.QueryRow(ctx, `
 		SELECT b.id::text, b.name, COALESCE(b.legal_name,''), COALESCE(b.owner_name,''), COALESCE(b.phone,''), COALESCE(b.email,''),
 		       b.is_active, b.created_at,
-		       (SELECT count(*) FROM outlets o WHERE o.brand_id=b.id AND o.status<>'closed'),
-		       (SELECT count(*) FROM users u WHERE u.brand_id=b.id AND u.is_active),
+		       (SELECT count(*) FROM core.outlets o WHERE o.brand_id=b.id AND o.status<>'closed'),
+		       (SELECT count(*) FROM core.users u WHERE u.brand_id=b.id AND u.is_active),
 		       COALESCE(cs.plan_name,''), COALESCE(cs.eff,'none'), cs.ends_at, cs.max_outlets, cs.max_users,
-		       b.lead_id::text, COALESCE((SELECT business_name FROM leads WHERE id=b.lead_id),'')
-		FROM brands b `+curSub+` WHERE b.id::text=$1`, id).
+		       b.lead_id::text, COALESCE((SELECT business_name FROM crm.leads WHERE id=b.lead_id),'')
+		FROM core.brands b `+curSub+` WHERE b.id=$1::bigint`, id).
 		Scan(&b.ID, &b.Name, &legal, &b.OwnerName, &b.Phone, &b.Email, &b.IsActive, &b.CreatedAt,
 			&b.Outlets, &b.Users, &b.Plan, &b.SubStatus, &b.SubEndsAt, &maxOutlets, &maxUsers, &leadID, &leadName)
 	if err != nil {
@@ -134,8 +136,8 @@ func (h *Handler) GetBrand(w http.ResponseWriter, r *http.Request) {
 	outlets := []outletRow{}
 	rows, err := h.DB.Query(ctx, `
 		SELECT o.id::text, o.code, o.name, COALESCE(o.address,''), COALESCE(o.city,''), COALESCE(o.state_code,''), COALESCE(o.phone,''),
-		       o.status, (SELECT count(*) FROM user_outlets uo JOIN users u ON u.id=uo.user_id WHERE uo.outlet_id=o.id AND u.is_active), o.created_at
-		FROM outlets o WHERE o.brand_id::text=$1 ORDER BY o.created_at`, id)
+		       o.status, (SELECT count(*) FROM core.user_outlets uo JOIN core.users u ON u.id=uo.user_id WHERE uo.outlet_id=o.id AND u.is_active), o.created_at
+		FROM core.outlets o WHERE o.brand_id=$1::bigint ORDER BY o.created_at`, id)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -152,7 +154,7 @@ func (h *Handler) GetBrand(w http.ResponseWriter, r *http.Request) {
 	rows.Close()
 
 	subs := []subRow{}
-	rows, err = h.DB.Query(ctx, subSelect+` WHERE s.brand_id::text=$1 ORDER BY s.created_at DESC`, id)
+	rows, err = h.DB.Query(ctx, subSelect+` WHERE s.brand_id=$1::bigint ORDER BY s.created_at DESC`, id)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -170,7 +172,7 @@ func (h *Handler) GetBrand(w http.ResponseWriter, r *http.Request) {
 
 	roleCounts := map[string]int{}
 	rows, err = h.DB.Query(ctx, `
-		SELECT r.code, count(*) FROM users u JOIN roles r ON r.id=u.role_id WHERE u.brand_id::text=$1 AND u.is_active GROUP BY r.code`, id)
+		SELECT r.code, count(*) FROM core.users u JOIN core.roles r ON r.id=u.role_id WHERE u.brand_id=$1::bigint AND u.is_active GROUP BY r.code`, id)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -188,11 +190,11 @@ func (h *Handler) GetBrand(w http.ResponseWriter, r *http.Request) {
 	rows.Close()
 
 	var openTickets int
-	_ = h.DB.QueryRow(ctx, `SELECT count(*) FROM crm_tickets WHERE brand_id::text=$1 AND status IN ('open','in_progress')`, id).Scan(&openTickets)
+	_ = h.DB.QueryRow(ctx, `SELECT count(*) FROM crm.tickets WHERE brand_id=$1::bigint AND status IN ('open','in_progress')`, id).Scan(&openTickets)
 
 	httpx.JSON(w, http.StatusOK, map[string]any{
 		"brand": b, "legal_name": legal, "lead_id": leadID, "lead_name": leadName,
-		"max_outlets": maxOutlets, "max_users": maxUsers,
+		"max_outlets": maxOutlets, "max_users": maxUsers, "show_food_type": showFoodType,
 		"outlets": outlets, "subscriptions": subs, "staff_by_role": roleCounts, "open_tickets": openTickets,
 	})
 }
@@ -203,6 +205,8 @@ type brandIn struct {
 	OwnerName string `json:"owner_name"`
 	Phone     string `json:"phone"`
 	Email     string `json:"email"`
+	// show the veg / non-veg marks on the guest QR menu; nil = leave as it is
+	ShowFoodType *bool `json:"show_food_type"`
 }
 
 func (h *Handler) UpdateBrand(w http.ResponseWriter, r *http.Request) {
@@ -230,8 +234,9 @@ func (h *Handler) UpdateBrand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tag, err := h.DB.Exec(r.Context(), `
-		UPDATE brands SET name=$2, legal_name=NULLIF($3,''), owner_name=NULLIF($4,''), phone=NULLIF($5,''), email=NULLIF($6,'') WHERE id::text=$1`,
-		id, in.Name, in.LegalName, in.OwnerName, in.Phone, in.Email)
+		UPDATE core.brands SET name=$2, legal_name=NULLIF($3,''), owner_name=NULLIF($4,''), phone=NULLIF($5,''), email=NULLIF($6,''),
+		       show_food_type=COALESCE($7, show_food_type) WHERE id=$1::bigint`,
+		id, in.Name, in.LegalName, in.OwnerName, in.Phone, in.Email, in.ShowFoodType)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -261,7 +266,7 @@ func (h *Handler) SetBrandActive(w http.ResponseWriter, r *http.Request) {
 		bad(w, "say whether the restaurant is active (reason up to 300 characters)")
 		return
 	}
-	tag, err := h.DB.Exec(r.Context(), `UPDATE brands SET is_active=$2 WHERE id::text=$1`, id, *in.IsActive)
+	tag, err := h.DB.Exec(r.Context(), `UPDATE core.brands SET is_active=$2 WHERE id=$1::bigint`, id, *in.IsActive)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -314,8 +319,8 @@ func (h *Handler) planRoom(r *http.Request, q querier, brandID string) (bool, st
 	var plan string
 	var used int
 	err := q.QueryRow(r.Context(), `
-		SELECT cs.max_outlets, COALESCE(cs.plan_name,''), (SELECT count(*) FROM outlets o WHERE o.brand_id=b.id AND o.status<>'closed')
-		FROM brands b `+curSub+` WHERE b.id::text=$1`, brandID).Scan(&maxOutlets, &plan, &used)
+		SELECT cs.max_outlets, COALESCE(cs.plan_name,''), (SELECT count(*) FROM core.outlets o WHERE o.brand_id=b.id AND o.status<>'closed')
+		FROM core.brands b `+curSub+` WHERE b.id=$1::bigint`, brandID).Scan(&maxOutlets, &plan, &used)
 	if err != nil {
 		return false, "", err
 	}
@@ -342,7 +347,7 @@ func (h *Handler) AddOutlet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var exists bool
-	if err := h.DB.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM brands WHERE id::text=$1)`, id).Scan(&exists); err != nil || !exists {
+	if err := h.DB.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM core.brands WHERE id=$1::bigint)`, id).Scan(&exists); err != nil || !exists {
 		httpx.Error(w, http.StatusNotFound, "not found")
 		return
 	}
@@ -355,8 +360,8 @@ func (h *Handler) AddOutlet(w http.ResponseWriter, r *http.Request) {
 	}
 	var oid string
 	err := h.DB.QueryRow(r.Context(), `
-		INSERT INTO outlets (brand_id, code, name, address, city, state_code, phone, status)
-		VALUES ($1::uuid,$2,$3,NULLIF($4,''),$5,$6,NULLIF($7,''),'trial') RETURNING id::text`,
+		INSERT INTO core.outlets (brand_id, code, name, address, city, state_code, phone, status)
+		VALUES ($1::bigint,$2,$3,NULLIF($4,''),$5,$6,NULLIF($7,''),'trial') RETURNING id::text`,
 		id, in.Code, in.Name, in.Address, in.City, in.StateCode, in.Phone).Scan(&oid)
 	if err != nil {
 		httpx.Fail(w, err) // duplicate code -> "this already exists"
@@ -380,7 +385,7 @@ func (h *Handler) UpdateOutlet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tag, err := h.DB.Exec(r.Context(), `
-		UPDATE outlets SET name=$2, address=NULLIF($3,''), city=$4, state_code=$5, phone=NULLIF($6,'') WHERE id::text=$1`,
+		UPDATE core.outlets SET name=$2, address=NULLIF($3,''), city=$4, state_code=$5, phone=NULLIF($6,'') WHERE id=$1::bigint`,
 		id, in.Name, in.Address, in.City, in.StateCode, in.Phone)
 	if err != nil {
 		httpx.Fail(w, err)
@@ -412,7 +417,7 @@ func (h *Handler) SetOutletStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var brandID, old string
-	if err := h.DB.QueryRow(r.Context(), `SELECT brand_id::text, status FROM outlets WHERE id::text=$1`, id).Scan(&brandID, &old); err != nil {
+	if err := h.DB.QueryRow(r.Context(), `SELECT brand_id::text, status FROM core.outlets WHERE id=$1::bigint`, id).Scan(&brandID, &old); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -425,7 +430,7 @@ func (h *Handler) SetOutletStatus(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if _, err := h.DB.Exec(r.Context(), `UPDATE outlets SET status=$2 WHERE id::text=$1`, id, in.Status); err != nil {
+	if _, err := h.DB.Exec(r.Context(), `UPDATE core.outlets SET status=$2 WHERE id=$1::bigint`, id, in.Status); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -455,7 +460,7 @@ func (h *Handler) BrandUsers(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.DB.Query(r.Context(), `
 		SELECT u.id::text, u.name, COALESCE(u.email,''), COALESCE(u.phone,''), r.code, u.is_active,
 		       COALESCE(u.password_hash,'')<>'', COALESCE(u.pin_hash,'')<>'', u.last_login_at
-		FROM users u JOIN roles r ON r.id=u.role_id WHERE u.brand_id::text=$1
+		FROM core.users u JOIN core.roles r ON r.id=u.role_id WHERE u.brand_id=$1::bigint
 		ORDER BY u.is_active DESC, r.code, u.name`, id)
 	if err != nil {
 		httpx.Fail(w, err)
@@ -491,7 +496,7 @@ func (h *Handler) ResetRestaurantUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var brandID, name, email string
-	if err := h.DB.QueryRow(r.Context(), `SELECT brand_id::text, name, COALESCE(email,'') FROM users WHERE id::text=$1`, id).Scan(&brandID, &name, &email); err != nil {
+	if err := h.DB.QueryRow(r.Context(), `SELECT brand_id::text, name, COALESCE(email,'') FROM core.users WHERE id=$1::bigint`, id).Scan(&brandID, &name, &email); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -511,11 +516,11 @@ func (h *Handler) ResetRestaurantUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
-	if _, err := tx.Exec(r.Context(), `UPDATE users SET `+col+`=$2 WHERE id::text=$1`, id, hash); err != nil {
+	if _, err := tx.Exec(r.Context(), `UPDATE core.users SET `+col+`=$2 WHERE id=$1::bigint`, id, hash); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
-	if _, err := tx.Exec(r.Context(), `UPDATE refresh_tokens SET revoked_at=now() WHERE subject_type='user' AND subject_id::text=$1 AND revoked_at IS NULL`, id); err != nil {
+	if _, err := tx.Exec(r.Context(), `UPDATE core.refresh_tokens SET revoked_at=now() WHERE subject_type='user' AND subject_id=$1::bigint AND revoked_at IS NULL`, id); err != nil {
 		httpx.Fail(w, err)
 		return
 	}

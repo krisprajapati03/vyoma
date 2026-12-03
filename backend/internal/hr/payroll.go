@@ -44,8 +44,8 @@ const lineSelect = `SELECT l.id::text, l.employee_id::text, e.name, COALESCE(e.d
 	l.status, l.salary_type, l.base_salary, l.days_in_month, l.present_days, l.half_days, l.leave_days, l.absent_days,
 	l.unmarked_days, l.payable_units, l.base_pay, l.bonus, l.deductions, l.advance_recovery, l.net_pay, COALESCE(l.note,''),
 	COALESCE(to_char(l.paid_on,'YYYY-MM-DD'),''), COALESCE(l.paid_via,''), l.expense_id::text,
-	COALESCE((SELECT sum(a.amount-a.recovered) FROM salary_advances a WHERE a.employee_id=l.employee_id),0)::bigint
-	FROM payroll_lines l JOIN employees e ON e.id=l.employee_id `
+	COALESCE((SELECT sum(a.amount-a.recovered) FROM hr.salary_advances a WHERE a.employee_id=l.employee_id),0)::bigint
+	FROM hr.payroll_lines l JOIN hr.employees e ON e.id=l.employee_id `
 
 func scanLine(row pgx.Row) (line, error) {
 	var l line
@@ -67,7 +67,7 @@ func (h *Handler) ListPayroll(w http.ResponseWriter, r *http.Request) {
 		bad(w, "month must look like 2026-05")
 		return
 	}
-	rows, err := h.DB.Query(r.Context(), lineSelect+`WHERE l.outlet_id::text=$1 AND l.month=$2::date ORDER BY lower(e.name)`,
+	rows, err := h.DB.Query(r.Context(), lineSelect+`WHERE l.outlet_id=$1::bigint AND l.month=$2::date ORDER BY lower(e.name)`,
 		auth.OutletID(r.Context()), m.Format("2006-01-02"))
 	if err != nil {
 		httpx.Fail(w, err)
@@ -100,7 +100,7 @@ func (h *Handler) GetPayslip(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	l, err := scanLine(h.DB.QueryRow(r.Context(), lineSelect+`WHERE l.id=$1::uuid AND l.outlet_id::text=$2`, id, auth.OutletID(r.Context())))
+	l, err := scanLine(h.DB.QueryRow(r.Context(), lineSelect+`WHERE l.id=$1::bigint AND l.outlet_id=$2::bigint`, id, auth.OutletID(r.Context())))
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -109,8 +109,8 @@ func (h *Handler) GetPayslip(w http.ResponseWriter, r *http.Request) {
 	err = h.DB.QueryRow(r.Context(), `
 		SELECT COALESCE(b.name,''), o.name, trim(COALESCE(o.address,'') || ' ' || COALESCE(o.city,'')), COALESCE(o.phone,''),
 		       COALESCE(e.phone,''), COALESCE(to_char(e.joining_date,'DD Mon YYYY'),'')
-		FROM outlets o JOIN brands b ON b.id=o.brand_id, employees e
-		WHERE o.id::text=$1 AND e.id=$2::uuid`, auth.OutletID(r.Context()), l.EmployeeID).Scan(&brand, &outlet, &addr, &phone, &empPhone, &joined)
+		FROM core.outlets o JOIN core.brands b ON b.id=o.brand_id, hr.employees e
+		WHERE o.id=$1::bigint AND e.id=$2::bigint`, auth.OutletID(r.Context()), l.EmployeeID).Scan(&brand, &outlet, &addr, &phone, &empPhone, &joined)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -157,8 +157,8 @@ func (h *Handler) Generate(w http.ResponseWriter, r *http.Request) {
 
 	// attendance counts per employee
 	counts := map[string]*attCounts{}
-	arows, err := tx.Query(ctx, `SELECT employee_id::text, status, count(*)::int FROM attendance
-		WHERE outlet_id::text=$1 AND att_date BETWEEN $2::date AND $3::date GROUP BY 1,2`, outlet, first, end)
+	arows, err := tx.Query(ctx, `SELECT employee_id::text, status, count(*)::int FROM hr.attendance
+		WHERE outlet_id=$1::bigint AND att_date BETWEEN $2::date AND $3::date GROUP BY 1,2`, outlet, first, end)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -194,8 +194,8 @@ func (h *Handler) Generate(w http.ResponseWriter, r *http.Request) {
 		base    int64
 	}
 	var emps []emp
-	erows, err := tx.Query(ctx, `SELECT id::text, salary_type, base_salary FROM employees
-		WHERE outlet_id::text=$1 AND is_active AND (joining_date IS NULL OR joining_date <= $2::date) ORDER BY lower(name)`, outlet, end)
+	erows, err := tx.Query(ctx, `SELECT id::text, salary_type, base_salary FROM hr.employees
+		WHERE outlet_id=$1::bigint AND is_active AND (joining_date IS NULL OR joining_date <= $2::date) ORDER BY lower(name)`, outlet, end)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -220,9 +220,9 @@ func (h *Handler) Generate(w http.ResponseWriter, r *http.Request) {
 		unmarked := dim - (c.present + c.half + c.leave + c.absent)
 		calc := Calc(CalcIn{SalaryType: e.typ, BaseSalary: e.base, DaysInMonth: dim, Present: c.present, HalfDays: c.half, Leave: c.leave})
 		tag, err := tx.Exec(ctx, `
-			INSERT INTO payroll_lines (outlet_id, employee_id, month, salary_type, base_salary, days_in_month, present_days, half_days,
+			INSERT INTO hr.payroll_lines (outlet_id, employee_id, month, salary_type, base_salary, days_in_month, present_days, half_days,
 			  leave_days, absent_days, unmarked_days, payable_units, base_pay, net_pay, created_by)
-			VALUES ($1::uuid,$2::uuid,$3::date,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$13,$14::uuid)
+			VALUES ($1::bigint,$2::bigint,$3::date,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$13,$14::bigint)
 			ON CONFLICT (employee_id, month) DO NOTHING`,
 			outlet, e.id, first, e.typ, e.base, dim, c.present, c.half, c.leave, c.absent, unmarked, calc.PayableUnits, calc.BasePay,
 			auth.FromContext(ctx).Subject)
@@ -237,13 +237,13 @@ func (h *Handler) Generate(w http.ResponseWriter, r *http.Request) {
 		if in.Refresh {
 			// keep bonus/deductions; shrink recovery/deductions if the new base pay can no longer carry them
 			tag, err := tx.Exec(ctx, `
-				UPDATE payroll_lines SET salary_type=$3, base_salary=$4, days_in_month=$5, present_days=$6, half_days=$7, leave_days=$8,
+				UPDATE hr.payroll_lines SET salary_type=$3, base_salary=$4, days_in_month=$5, present_days=$6, half_days=$7, leave_days=$8,
 				  absent_days=$9, unmarked_days=$10, payable_units=$11, base_pay=$12,
 				  deductions=LEAST(deductions, $12 + bonus),
 				  advance_recovery=LEAST(advance_recovery, $12 + bonus - LEAST(deductions, $12 + bonus)),
 				  net_pay=$12 + bonus - LEAST(deductions, $12 + bonus)
 				        - LEAST(advance_recovery, $12 + bonus - LEAST(deductions, $12 + bonus))
-				WHERE employee_id=$1::uuid AND month=$2::date AND status='draft'`,
+				WHERE employee_id=$1::bigint AND month=$2::date AND status='draft'`,
 				e.id, first, e.typ, e.base, dim, c.present, c.half, c.leave, c.absent, unmarked, calc.PayableUnits, calc.BasePay)
 			if err != nil {
 				httpx.Fail(w, err)
@@ -296,7 +296,7 @@ func (h *Handler) UpdateLine(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(ctx)
 	var status, emp string
 	var basePay int64
-	if err := tx.QueryRow(ctx, `SELECT status, employee_id::text, base_pay FROM payroll_lines WHERE id=$1::uuid AND outlet_id::text=$2 FOR UPDATE`,
+	if err := tx.QueryRow(ctx, `SELECT status, employee_id::text, base_pay FROM hr.payroll_lines WHERE id=$1::bigint AND outlet_id=$2::bigint FOR UPDATE`,
 		id, auth.OutletID(ctx)).Scan(&status, &emp, &basePay); err != nil {
 		httpx.Fail(w, err)
 		return
@@ -306,7 +306,7 @@ func (h *Handler) UpdateLine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var outstanding int64
-	if err := tx.QueryRow(ctx, `SELECT COALESCE(sum(amount-recovered),0)::bigint FROM salary_advances WHERE employee_id=$1::uuid`, emp).Scan(&outstanding); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(sum(amount-recovered),0)::bigint FROM hr.salary_advances WHERE employee_id=$1::bigint`, emp).Scan(&outstanding); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -319,7 +319,7 @@ func (h *Handler) UpdateLine(w http.ResponseWriter, r *http.Request) {
 		bad(w, "deductions and advance recovery are more than the pay")
 		return
 	}
-	if _, err := tx.Exec(ctx, `UPDATE payroll_lines SET bonus=$2, deductions=$3, advance_recovery=$4, net_pay=$5, note=NULLIF($6,'') WHERE id=$1::uuid`,
+	if _, err := tx.Exec(ctx, `UPDATE hr.payroll_lines SET bonus=$2, deductions=$3, advance_recovery=$4, net_pay=$5, note=NULLIF($6,'') WHERE id=$1::bigint`,
 		id, in.Bonus, in.Deductions, in.AdvanceRecovery, net, in.Note); err != nil {
 		httpx.Fail(w, err)
 		return
@@ -339,7 +339,7 @@ func (h *Handler) DeleteLine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var status string
-	err := h.DB.QueryRow(r.Context(), `SELECT status FROM payroll_lines WHERE id=$1::uuid AND outlet_id::text=$2`, id, auth.OutletID(r.Context())).Scan(&status)
+	err := h.DB.QueryRow(r.Context(), `SELECT status FROM hr.payroll_lines WHERE id=$1::bigint AND outlet_id=$2::bigint`, id, auth.OutletID(r.Context())).Scan(&status)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -348,7 +348,7 @@ func (h *Handler) DeleteLine(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusConflict, "this payslip is already paid and locked")
 		return
 	}
-	if _, err := h.DB.Exec(r.Context(), `DELETE FROM payroll_lines WHERE id=$1::uuid AND status='draft'`, id); err != nil {
+	if _, err := h.DB.Exec(r.Context(), `DELETE FROM hr.payroll_lines WHERE id=$1::bigint AND status='draft'`, id); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -399,8 +399,8 @@ func (h *Handler) Pay(w http.ResponseWriter, r *http.Request) {
 	var status, emp, name, month string
 	var net, recovery int64
 	if err := tx.QueryRow(ctx, `SELECT l.status, l.employee_id::text, e.name, to_char(l.month,'Mon YYYY'), l.net_pay, l.advance_recovery
-		FROM payroll_lines l JOIN employees e ON e.id=l.employee_id
-		WHERE l.id=$1::uuid AND l.outlet_id::text=$2 FOR UPDATE OF l`, id, outlet).Scan(&status, &emp, &name, &month, &net, &recovery); err != nil {
+		FROM hr.payroll_lines l JOIN hr.employees e ON e.id=l.employee_id
+		WHERE l.id=$1::bigint AND l.outlet_id=$2::bigint FOR UPDATE OF l`, id, outlet).Scan(&status, &emp, &name, &month, &net, &recovery); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -411,8 +411,8 @@ func (h *Handler) Pay(w http.ResponseWriter, r *http.Request) {
 
 	// recover advances, oldest first
 	if recovery > 0 {
-		rows, err := tx.Query(ctx, `SELECT id::text, amount-recovered FROM salary_advances
-			WHERE employee_id=$1::uuid AND amount>recovered ORDER BY advance_date, created_at FOR UPDATE`, emp)
+		rows, err := tx.Query(ctx, `SELECT id::text, amount-recovered FROM hr.salary_advances
+			WHERE employee_id=$1::bigint AND amount>recovered ORDER BY advance_date, created_at FOR UPDATE`, emp)
 		if err != nil {
 			httpx.Fail(w, err)
 			return
@@ -441,7 +441,7 @@ func (h *Handler) Pay(w http.ResponseWriter, r *http.Request) {
 			if take > need {
 				take = need
 			}
-			if _, err := tx.Exec(ctx, `UPDATE salary_advances SET recovered=recovered+$2 WHERE id=$1::uuid`, a.id, take); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE hr.salary_advances SET recovered=recovered+$2 WHERE id=$1::bigint`, a.id, take); err != nil {
 				httpx.Fail(w, err)
 				return
 			}
@@ -455,15 +455,15 @@ func (h *Handler) Pay(w http.ResponseWriter, r *http.Request) {
 
 	var expenseID *string
 	if makeExpense && net > 0 {
-		if _, err := tx.Exec(ctx, `INSERT INTO expense_categories (outlet_id, name) VALUES ($1::uuid,'Salary') ON CONFLICT DO NOTHING`, outlet); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO finance.expense_categories (outlet_id, name) VALUES ($1::bigint,'Salary') ON CONFLICT DO NOTHING`, outlet); err != nil {
 			httpx.Fail(w, err)
 			return
 		}
 		var eid string
 		err := tx.QueryRow(ctx, `
-			INSERT INTO expenses (outlet_id, category_id, expense_date, amount, paid_via, note, created_by)
-			SELECT $1::uuid, c.id, $2::date, $3, $4, $5, $6::uuid FROM expense_categories c
-			WHERE c.outlet_id=$1::uuid AND lower(c.name)='salary' RETURNING id::text`,
+			INSERT INTO finance.expenses (outlet_id, category_id, expense_date, amount, paid_via, note, created_by)
+			SELECT $1::bigint, c.id, $2::date, $3, $4, $5, $6::bigint FROM finance.expense_categories c
+			WHERE c.outlet_id=$1::bigint AND lower(c.name)='salary' RETURNING id::text`,
 			outlet, in.PaidOn, net, in.PaidVia, "Salary "+month+" - "+name, auth.FromContext(ctx).Subject).Scan(&eid)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			httpx.Fail(w, err)
@@ -473,7 +473,7 @@ func (h *Handler) Pay(w http.ResponseWriter, r *http.Request) {
 			expenseID = &eid
 		}
 	}
-	if _, err := tx.Exec(ctx, `UPDATE payroll_lines SET status='paid', paid_on=$2::date, paid_via=$3, expense_id=$4::uuid WHERE id=$1::uuid`,
+	if _, err := tx.Exec(ctx, `UPDATE hr.payroll_lines SET status='paid', paid_on=$2::date, paid_via=$3, expense_id=$4::bigint WHERE id=$1::bigint`,
 		id, in.PaidOn, in.PaidVia, expenseID); err != nil {
 		httpx.Fail(w, err)
 		return

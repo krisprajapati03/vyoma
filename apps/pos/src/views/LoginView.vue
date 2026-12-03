@@ -29,8 +29,8 @@ async function submit() {
 <template>
   <div class="wrap">
     <form class="card box" @submit.prevent="submit">
-      <div class="logo">POS</div>
-      <h1>Sign in</h1>
+      <div class="logo">V</div>
+      <h1>Vyoma POS sign in</h1>
       <p class="muted">Cashier, waiter and kitchen staff</p>
 
       <label>Email

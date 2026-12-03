@@ -6,7 +6,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
-	"regexp"
+	"strconv"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -33,6 +33,9 @@ func Fail(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		Error(w, http.StatusNotFound, "not found")
+	case errors.As(err, &pe) && pe.Code == "22P02", errors.As(err, &pe) && pe.Code == "22003":
+		// a text that is not a valid id (or a number too large) reached a bigint column
+		Error(w, http.StatusBadRequest, "invalid id")
 	case errors.As(err, &pe) && pe.Code == "23505":
 		Error(w, http.StatusConflict, "this already exists")
 	case errors.As(err, &pe) && pe.Code == "23503":
@@ -43,14 +46,25 @@ func Fail(w http.ResponseWriter, err error) {
 	}
 }
 
-var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+// IsID reports whether s is a valid record id: a positive whole number that fits a bigint (no sign, no leading zero).
+// Ids travel as strings in the API ("12"), so large numbers can never lose digits in JavaScript.
+func IsID(s string) bool {
+	if len(s) == 0 || len(s) > 19 || s[0] == '0' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	_, err := strconv.ParseInt(s, 10, 64)
+	return err == nil
+}
 
-func IsUUID(s string) bool { return uuidRe.MatchString(s) }
-
-// ID reads a UUID path parameter; writes a 400 and returns false when it is not valid.
+// ID reads an id path parameter; writes a 400 and returns false when it is not valid.
 func ID(w http.ResponseWriter, r *http.Request, name string) (string, bool) {
 	v := chi.URLParam(r, name)
-	if !IsUUID(v) {
+	if !IsID(v) {
 		Error(w, http.StatusBadRequest, "invalid id")
 		return "", false
 	}

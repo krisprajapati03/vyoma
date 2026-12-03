@@ -35,21 +35,21 @@ func LoadPrincipal(ctx context.Context, db *pgxpool.Pool, userID string) (*Princ
 	var brandActive bool
 	err := db.QueryRow(ctx, `
 		SELECT u.name, r.code, r.id::text, u.brand_id::text, b.is_active
-		FROM users u JOIN roles r ON r.id=u.role_id JOIN brands b ON b.id=u.brand_id
-		WHERE u.id::text=$1 AND u.is_active`, userID).Scan(&p.Name, &p.Role, &p.RoleID, &p.BrandID, &brandActive)
+		FROM core.users u JOIN core.roles r ON r.id=u.role_id JOIN core.brands b ON b.id=u.brand_id
+		WHERE u.id=$1::bigint AND u.is_active`, userID).Scan(&p.Name, &p.Role, &p.RoleID, &p.BrandID, &brandActive)
 	if err != nil || !brandActive {
 		return nil, ErrInactive
 	}
 	// the restaurant must have a valid subscription (a small grace period applies). No subscription at all = local development.
 	var subs, valid int
 	if err := db.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE status IN ('trial','active') AND ends_at > now() - make_interval(days => $2))
-		FROM subscriptions WHERE brand_id::text=$1`, p.BrandID, graceDays).Scan(&subs, &valid); err != nil {
+		FROM crm.subscriptions WHERE brand_id=$1::bigint`, p.BrandID, graceDays).Scan(&subs, &valid); err != nil {
 		return nil, err
 	}
 	if subs > 0 && valid == 0 {
 		return nil, ErrExpired
 	}
-	if p.Perms, err = collect(ctx, db, `SELECT permission_code FROM role_permissions WHERE role_id::text=$1`, p.RoleID); err != nil {
+	if p.Perms, err = collect(ctx, db, `SELECT permission_code FROM core.role_permissions WHERE role_id=$1::bigint`, p.RoleID); err != nil {
 		return nil, err
 	}
 	// the plan decides which modules exist for this restaurant (a database hiccup never locks anyone out)
@@ -58,11 +58,11 @@ func LoadPrincipal(ctx context.Context, db *pgxpool.Pool, userID string) (*Princ
 	}
 	// Owners see every outlet of the brand; everyone else only what is assigned.
 	if p.Role == "owner" {
-		p.Outlets, err = collect(ctx, db, `SELECT id::text FROM outlets WHERE brand_id::text=$1 AND status NOT IN ('closed','suspended') ORDER BY name`, p.BrandID)
+		p.Outlets, err = collect(ctx, db, `SELECT id::text FROM core.outlets WHERE brand_id=$1::bigint AND status NOT IN ('closed','suspended') ORDER BY name`, p.BrandID)
 	} else {
 		p.Outlets, err = collect(ctx, db, `
-			SELECT o.id::text FROM user_outlets uo JOIN outlets o ON o.id=uo.outlet_id
-			WHERE uo.user_id::text=$1 AND o.status NOT IN ('closed','suspended') ORDER BY o.name`, userID)
+			SELECT o.id::text FROM core.user_outlets uo JOIN core.outlets o ON o.id=uo.outlet_id
+			WHERE uo.user_id=$1::bigint AND o.status NOT IN ('closed','suspended') ORDER BY o.name`, userID)
 	}
 	return p, err
 }

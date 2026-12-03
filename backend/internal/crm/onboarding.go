@@ -56,7 +56,7 @@ func (h *Handler) Onboard(w http.ResponseWriter, r *http.Request) {
 		o.Name = in.Brand.Name + " - Main"
 	}
 	switch {
-	case !httpx.IsUUID(in.LeadID):
+	case !httpx.IsID(in.LeadID):
 		// Rule: every restaurant starts from a lead, so the sales pipeline always matches the customer list.
 		bad(w, "pick the lead you are converting (add the lead first if it is not in the list)")
 	case in.Brand.Name == "" || tooLong(in.Brand.Name, 120):
@@ -81,7 +81,7 @@ func (h *Handler) Onboard(w http.ResponseWriter, r *http.Request) {
 		bad(w, "enter a valid owner email (it is the owner's login)")
 	case !phoneRe.MatchString(in.Owner.Phone):
 		bad(w, "enter a valid owner phone number")
-	case !httpx.IsUUID(in.PlanID):
+	case !httpx.IsID(in.PlanID):
 		bad(w, "choose a plan")
 	case in.TrialDays < 1 || in.TrialDays > 90:
 		bad(w, "trial days must be between 1 and 90")
@@ -108,7 +108,7 @@ func (h *Handler) doOnboard(w http.ResponseWriter, r *http.Request, in *onboardI
 
 	var planName string
 	var planActive bool
-	if err := h.DB.QueryRow(ctx, `SELECT name, is_active FROM plans WHERE id::text=$1`, in.PlanID).Scan(&planName, &planActive); err != nil {
+	if err := h.DB.QueryRow(ctx, `SELECT name, is_active FROM crm.plans WHERE id=$1::bigint`, in.PlanID).Scan(&planName, &planActive); err != nil {
 		bad(w, "the chosen plan does not exist")
 		return
 	}
@@ -117,7 +117,7 @@ func (h *Handler) doOnboard(w http.ResponseWriter, r *http.Request, in *onboardI
 		return
 	}
 	var taken bool
-	if err := h.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE lower(email)=lower($1))`, in.Owner.Email).Scan(&taken); err != nil {
+	if err := h.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM core.users WHERE lower(email)=lower($1))`, in.Owner.Email).Scan(&taken); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -127,7 +127,7 @@ func (h *Handler) doOnboard(w http.ResponseWriter, r *http.Request, in *onboardI
 	}
 	var leadName string
 	var linked bool
-	err0 := h.DB.QueryRow(ctx, `SELECT business_name, EXISTS (SELECT 1 FROM brands WHERE lead_id=leads.id) FROM leads WHERE id::text=$1`, in.LeadID).Scan(&leadName, &linked)
+	err0 := h.DB.QueryRow(ctx, `SELECT business_name, EXISTS (SELECT 1 FROM core.brands WHERE lead_id=leads.id) FROM crm.leads WHERE id=$1::bigint`, in.LeadID).Scan(&leadName, &linked)
 	if err0 != nil {
 		bad(w, "the lead does not exist")
 		return
@@ -157,30 +157,30 @@ func (h *Handler) doOnboard(w http.ResponseWriter, r *http.Request, in *onboardI
 	steps := []func() error{
 		func() error {
 			return tx.QueryRow(ctx, `
-				INSERT INTO brands (name, legal_name, owner_name, phone, email, lead_id)
-				VALUES ($1, NULLIF($2,''), $3, $4, $5, $6::uuid) RETURNING id::text`,
+				INSERT INTO core.brands (name, legal_name, owner_name, phone, email, lead_id)
+				VALUES ($1, NULLIF($2,''), $3, $4, $5, $6::bigint) RETURNING id::text`,
 				in.Brand.Name, in.Brand.LegalName, in.Owner.Name, in.Owner.Phone, in.Owner.Email, leadArg).Scan(&brandID)
 		},
 		func() error {
 			return tx.QueryRow(ctx, `
-				INSERT INTO outlets (brand_id, code, name, address, city, state_code, phone, status)
-				VALUES ($1::uuid,$2,$3,NULLIF($4,''),$5,$6,NULLIF($7,''),'trial') RETURNING id::text`,
+				INSERT INTO core.outlets (brand_id, code, name, address, city, state_code, phone, status)
+				VALUES ($1::bigint,$2,$3,NULLIF($4,''),$5,$6,NULLIF($7,''),'trial') RETURNING id::text`,
 				brandID, o.Code, o.Name, o.Address, o.City, o.StateCode, o.Phone).Scan(&outletID)
 		},
 		func() error {
 			return tx.QueryRow(ctx, `
-				INSERT INTO users (brand_id, name, email, phone, password_hash, role_id)
-				SELECT $1::uuid, $2, $3, $4, $5, r.id FROM roles r WHERE r.brand_id IS NULL AND r.code='owner'
+				INSERT INTO core.users (brand_id, name, email, phone, password_hash, role_id)
+				SELECT $1::bigint, $2, $3, $4, $5, r.id FROM core.roles r WHERE r.code='owner'
 				RETURNING id::text`, brandID, in.Owner.Name, in.Owner.Email, in.Owner.Phone, hash).Scan(&userID)
 		},
 		func() error {
-			_, err := tx.Exec(ctx, `INSERT INTO user_outlets (user_id, outlet_id) VALUES ($1::uuid,$2::uuid)`, userID, outletID)
+			_, err := tx.Exec(ctx, `INSERT INTO core.user_outlets (user_id, outlet_id) VALUES ($1::bigint,$2::bigint)`, userID, outletID)
 			return err
 		},
 		func() error {
 			_, err := tx.Exec(ctx, `
-				INSERT INTO subscriptions (brand_id, plan_id, status, billing_cycle, starts_at, ends_at, created_by)
-				VALUES ($1::uuid,$2::uuid,'trial',$3,now(),$4,$5::uuid)`, brandID, in.PlanID, in.BillingCycle, endsAt, actor)
+				INSERT INTO crm.subscriptions (brand_id, plan_id, status, billing_cycle, starts_at, ends_at, created_by)
+				VALUES ($1::bigint,$2::bigint,'trial',$3,now(),$4,$5::bigint)`, brandID, in.PlanID, in.BillingCycle, endsAt, actor)
 			return err
 		},
 	}
@@ -191,11 +191,11 @@ func (h *Handler) doOnboard(w http.ResponseWriter, r *http.Request, in *onboardI
 		}
 	}
 	// the lead is now a customer on trial (a "lost" lead that comes back is revived too)
-	if _, err := tx.Exec(ctx, `UPDATE leads SET stage='trial' WHERE id::text=$1 AND stage<>'paid'`, in.LeadID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE crm.leads SET stage='trial' WHERE id=$1::bigint AND stage<>'paid'`, in.LeadID); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO crm_lead_notes (lead_id, author_id, body) VALUES ($1::uuid,$2::uuid,$3)`,
+	if _, err := tx.Exec(ctx, `INSERT INTO crm.lead_notes (lead_id, author_id, body) VALUES ($1::bigint,$2::bigint,$3)`,
 		in.LeadID, actor, "Converted to restaurant "+in.Brand.Name+" ("+itoa(in.TrialDays)+" day trial on "+planName+")"); err != nil {
 		httpx.Fail(w, err)
 		return

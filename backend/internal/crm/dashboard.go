@@ -24,7 +24,7 @@ func (h *Handler) Dashboard(w http.ResponseWriter, r *http.Request) {
 
 	if Can(role, "leads.view") {
 		stages := map[string]int{"new": 0, "demo": 0, "trial": 0, "paid": 0, "lost": 0}
-		rows, err := h.DB.Query(ctx, `SELECT stage, count(*) FROM leads GROUP BY stage`)
+		rows, err := h.DB.Query(ctx, `SELECT stage, count(*) FROM crm.leads GROUP BY stage`)
 		if err != nil {
 			httpx.Fail(w, err)
 			return
@@ -46,8 +46,8 @@ func (h *Handler) Dashboard(w http.ResponseWriter, r *http.Request) {
 	if Can(role, "brands.view") || Can(role, "subscriptions.view") {
 		var brands, activeBrands, outlets, activeOutlets int
 		err := h.DB.QueryRow(ctx, `
-			SELECT (SELECT count(*) FROM brands), (SELECT count(*) FROM brands WHERE is_active),
-			       (SELECT count(*) FROM outlets WHERE status<>'closed'), (SELECT count(*) FROM outlets WHERE status IN ('active','trial'))`).
+			SELECT (SELECT count(*) FROM core.brands), (SELECT count(*) FROM core.brands WHERE is_active),
+			       (SELECT count(*) FROM core.outlets WHERE status<>'closed'), (SELECT count(*) FROM core.outlets WHERE status IN ('active','trial'))`).
 			Scan(&brands, &activeBrands, &outlets, &activeOutlets)
 		if err != nil {
 			httpx.Fail(w, err)
@@ -64,7 +64,7 @@ func (h *Handler) Dashboard(w http.ResponseWriter, r *http.Request) {
 			SELECT COALESCE(cs.eff,'none') AS st, count(*),
 			       COALESCE(SUM(CASE WHEN cs.eff='active' THEN
 			           CASE WHEN cs.billing_cycle='yearly' THEN round(cs.price_yearly/12.0) ELSE cs.price_monthly END END),0)::bigint
-			FROM brands b `+curSub+` GROUP BY st`)
+			FROM core.brands b `+curSub+` GROUP BY st`)
 		if err != nil {
 			httpx.Fail(w, err)
 			return
@@ -91,7 +91,7 @@ func (h *Handler) Dashboard(w http.ResponseWriter, r *http.Request) {
 		list := []expiring{}
 		rows, err = h.DB.Query(ctx, `
 			SELECT b.id::text, b.name, cs.plan_name, cs.eff, cs.ends_at
-			FROM brands b `+curSub+`
+			FROM core.brands b `+curSub+`
 			WHERE cs.eff IN ('trial','active') AND cs.ends_at BETWEEN now() AND now() + interval '14 days'
 			ORDER BY cs.ends_at LIMIT 50`)
 		if err != nil {
@@ -117,7 +117,7 @@ func (h *Handler) Dashboard(w http.ResponseWriter, r *http.Request) {
 		err := h.DB.QueryRow(ctx, `
 			SELECT count(*) FILTER (WHERE status='open'), count(*) FILTER (WHERE status='in_progress'),
 			       count(*) FILTER (WHERE status IN ('open','in_progress') AND priority IN ('high','urgent'))
-			FROM crm_tickets`).Scan(&open, &progress, &urgent)
+			FROM crm.tickets`).Scan(&open, &progress, &urgent)
 		if err != nil {
 			httpx.Fail(w, err)
 			return
@@ -129,8 +129,8 @@ func (h *Handler) Dashboard(w http.ResponseWriter, r *http.Request) {
 		var unpaid int
 		var due int64
 		err := h.DB.QueryRow(ctx, `
-			SELECT count(*), COALESCE(SUM(i.total - COALESCE((SELECT SUM(amount) FROM crm_payments p WHERE p.invoice_id=i.id),0)),0)::bigint
-			FROM crm_invoices i WHERE i.status='unpaid'`).Scan(&unpaid, &due)
+			SELECT count(*), COALESCE(SUM(i.total - COALESCE((SELECT SUM(amount) FROM crm.payments p WHERE p.invoice_id=i.id),0)),0)::bigint
+			FROM crm.invoices i WHERE i.status='unpaid'`).Scan(&unpaid, &due)
 		if err != nil {
 			httpx.Fail(w, err)
 			return

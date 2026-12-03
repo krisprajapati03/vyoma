@@ -41,7 +41,7 @@ const stateName = (s) => STATES.find((x) => x[0] === s)?.[1] || s
 
 // ----- brand edit
 const edit = ref(null)
-const openEdit = () => { edit.value = { name: b.value.name, legal_name: d.value.legal_name, owner_name: b.value.owner_name, phone: b.value.phone, email: b.value.email } }
+const openEdit = () => { edit.value = { name: b.value.name, legal_name: d.value.legal_name, owner_name: b.value.owner_name, phone: b.value.phone, email: b.value.email, show_food_type: d.value.show_food_type !== false } }
 async function saveBrand() {
   busy.value = true
   try { await api(`/crm/brands/${id}`, { method: 'PUT', body: edit.value }); toast.ok('Saved'); edit.value = null; await load() }
@@ -309,6 +309,7 @@ async function copy(t) { toast.show((await copyText(t)) ? 'Copied' : 'Could not 
         <label class="field"><span class="label">Owner name</span><input v-model="edit.owner_name" class="input" maxlength="80" /></label>
         <label class="field"><span class="label">Phone</span><input v-model="edit.phone" class="input" type="tel" /></label>
         <label class="field full"><span class="label">Email</span><input v-model="edit.email" class="input" type="email" /></label>
+        <label class="row full"><span class="switch"><input type="checkbox" v-model="edit.show_food_type" /><span /></span><span><b>Show veg / non-veg marks on the QR menu</b><br /><span class="small muted">Off for a pure-veg restaurant: guests will not see any veg or non-veg mark or the Veg-only filter.</span></span></label>
       </form>
       <template #footer><button class="btn btn-outline" @click="edit = null">Cancel</button><button class="btn" form="brandform" :disabled="busy">Save</button></template>
     </Modal>

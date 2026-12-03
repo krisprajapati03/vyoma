@@ -1,4 +1,4 @@
-# Online POS (SaaS for restaurants, India)
+# Vyoma (restaurant POS SaaS, India)
 
 Go + PostgreSQL + four separate Vue 3 PWA apps. Single-outlet and multi-outlet/franchise, managed from our own CRM.
 
@@ -51,7 +51,7 @@ Each role can only sign in to its own app (the server refuses the wrong one).
 
 ## Roles are FIXED
 
-The same five roles for every restaurant; owners cannot edit them (see `backend/migrations/000004_fixed_roles.up.sql`).
+The same five roles for every restaurant; owners cannot edit them (see `backend/migrations/000001_core.up.sql`).
 Owner and manager use the Admin app; cashier, waiter and kitchen use the POS app. The server re-checks permissions
 from the database on every request.
 

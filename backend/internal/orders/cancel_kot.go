@@ -31,7 +31,7 @@ type CancelSlip struct {
 func cancelledItems(ctx context.Context, d dbq, where string, arg string) ([]ItemView, error) {
 	rows, err := d.Query(ctx, `
 		SELECT id::text, kot_id::text, item_id::text, name, quantity, unit_price, COALESCE(note,''), status, '', outside_gst, weight_g, COALESCE(variant_name,''), modifiers
-		FROM order_items WHERE `+where+` AND status='active' ORDER BY created_at, id`, arg)
+		FROM pos.order_items WHERE `+where+` AND status='active' ORDER BY created_at, id`, arg)
 	if err != nil {
 		return nil, err
 	}
@@ -54,15 +54,15 @@ func buildSlip(ctx context.Context, d dbq, outletID, orderID, userID, kind, reas
 		SELECT o.order_type, o.order_no, COALESCE(t.name,''),
 		       ou.name, COALESCE(ou.address,''), COALESCE(ou.city,''), COALESCE(ou.phone,''),
 		       COALESCE(ou.gstin,''), COALESCE(ou.fssai,''), COALESCE(ou.upi_id,'')
-		FROM orders o JOIN outlets ou ON ou.id=o.outlet_id LEFT JOIN dining_tables t ON t.id=o.table_id
-		WHERE o.id::text=$1 AND o.outlet_id::text=$2`, orderID, outletID).
+		FROM pos.orders o JOIN core.outlets ou ON ou.id=o.outlet_id LEFT JOIN catalog.dining_tables t ON t.id=o.table_id
+		WHERE o.id=$1::bigint AND o.outlet_id=$2::bigint`, orderID, outletID).
 		Scan(&s.OrderType, &s.OrderNo, &s.TableName, &s.Outlet.Name, &s.Outlet.Address, &s.Outlet.City,
 			&s.Outlet.Phone, &s.Outlet.GSTIN, &s.Outlet.FSSAI, &s.Outlet.UPIID)
 	if err != nil {
 		return nil, err
 	}
 	s.Label = label(s.OrderType, s.TableName, s.OrderNo)
-	_ = d.QueryRow(ctx, `SELECT name FROM users WHERE id::text=$1`, userID).Scan(&s.By)
+	_ = d.QueryRow(ctx, `SELECT name FROM core.users WHERE id=$1::bigint`, userID).Scan(&s.By)
 	return s, nil
 }
 
@@ -94,7 +94,7 @@ func (h *Handler) CancelKot(w http.ResponseWriter, r *http.Request) {
 
 	var orderID, status string
 	var kotNo int
-	err = tx.QueryRow(r.Context(), `SELECT order_id::text, status, kot_no FROM kots WHERE id::text=$1 AND outlet_id::text=$2 FOR UPDATE`, kid, outlet).
+	err = tx.QueryRow(r.Context(), `SELECT order_id::text, status, kot_no FROM pos.kots WHERE id=$1::bigint AND outlet_id=$2::bigint FOR UPDATE`, kid, outlet).
 		Scan(&orderID, &status, &kotNo)
 	if errors.Is(err, pgx.ErrNoRows) {
 		httpx.Error(w, http.StatusNotFound, "KOT not found")
@@ -131,18 +131,18 @@ func (h *Handler) CancelKot(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, err)
 		return
 	}
-	if _, err := tx.Exec(r.Context(), `UPDATE kots SET status='cancelled', cancelled_by=$2::uuid, cancelled_at=now(), cancel_reason=$3 WHERE id::text=$1`,
+	if _, err := tx.Exec(r.Context(), `UPDATE pos.kots SET status='cancelled', cancelled_by=$2::bigint, cancelled_at=now(), cancel_reason=$3 WHERE id=$1::bigint`,
 		kid, c.Subject, reason); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
-	if _, err := tx.Exec(r.Context(), `UPDATE order_items SET status='void', void_reason=$2, voided_by=$3::uuid WHERE kot_id::text=$1 AND status='active'`,
+	if _, err := tx.Exec(r.Context(), `UPDATE pos.order_items SET status='void', void_reason=$2, voided_by=$3::bigint WHERE kot_id=$1::bigint AND status='active'`,
 		kid, "KOT cancelled: "+reason, c.Subject); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
 	var left int
-	if err := tx.QueryRow(r.Context(), `SELECT count(*) FROM order_items WHERE order_id::text=$1 AND status='active'`, orderID).Scan(&left); err != nil {
+	if err := tx.QueryRow(r.Context(), `SELECT count(*) FROM pos.order_items WHERE order_id=$1::bigint AND status='active'`, orderID).Scan(&left); err != nil {
 		httpx.Fail(w, err)
 		return
 	}

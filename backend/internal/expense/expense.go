@@ -39,8 +39,8 @@ func isDup(err error) bool {
 func audit(ctx context.Context, db *pgxpool.Pool, action, entity, entityID string, meta any) {
 	c := auth.FromContext(ctx)
 	b, _ := json.Marshal(meta)
-	_, _ = db.Exec(ctx, `INSERT INTO audit_logs (brand_id, outlet_id, user_id, action, entity, entity_id, meta)
-		VALUES (NULLIF($1,'')::uuid, $2::uuid, NULLIF($3,'')::uuid, $4, $5, $6, $7::jsonb)`,
+	_, _ = db.Exec(ctx, `INSERT INTO core.audit_logs (brand_id, outlet_id, user_id, action, entity, entity_id, meta)
+		VALUES (NULLIF($1,'')::bigint, $2::bigint, NULLIF($3,'')::bigint, $4, $5, $6, $7::jsonb)`,
 		c.BrandID, auth.OutletID(ctx), c.Subject, action, entity, entityID, string(b))
 }
 
@@ -59,21 +59,21 @@ func (h *Handler) ListCategories(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	outlet := auth.OutletID(ctx)
 	var n int
-	if err := h.DB.QueryRow(ctx, `SELECT count(*) FROM expense_categories WHERE outlet_id::text=$1`, outlet).Scan(&n); err != nil {
+	if err := h.DB.QueryRow(ctx, `SELECT count(*) FROM finance.expense_categories WHERE outlet_id=$1::bigint`, outlet).Scan(&n); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
 	if n == 0 { // seed defaults lazily
 		for _, name := range defaultCategories {
-			if _, err := h.DB.Exec(ctx, `INSERT INTO expense_categories (outlet_id, name) VALUES ($1::uuid,$2) ON CONFLICT DO NOTHING`, outlet, name); err != nil {
+			if _, err := h.DB.Exec(ctx, `INSERT INTO finance.expense_categories (outlet_id, name) VALUES ($1::bigint,$2) ON CONFLICT DO NOTHING`, outlet, name); err != nil {
 				httpx.Fail(w, err)
 				return
 			}
 		}
 	}
 	rows, err := h.DB.Query(ctx, `
-		SELECT c.id::text, c.name, c.is_active, (SELECT count(*) FROM expenses e WHERE e.category_id=c.id)
-		FROM expense_categories c WHERE c.outlet_id::text=$1 ORDER BY c.is_active DESC, lower(c.name)`, outlet)
+		SELECT c.id::text, c.name, c.is_active, (SELECT count(*) FROM finance.expenses e WHERE e.category_id=c.id)
+		FROM finance.expense_categories c WHERE c.outlet_id=$1::bigint ORDER BY c.is_active DESC, lower(c.name)`, outlet)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -111,7 +111,7 @@ func (h *Handler) CreateCategory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var id string
-	err := h.DB.QueryRow(r.Context(), `INSERT INTO expense_categories (outlet_id, name) VALUES ($1::uuid,$2) RETURNING id::text`,
+	err := h.DB.QueryRow(r.Context(), `INSERT INTO finance.expense_categories (outlet_id, name) VALUES ($1::bigint,$2) RETURNING id::text`,
 		auth.OutletID(r.Context()), in.Name).Scan(&id)
 	if err != nil {
 		if isDup(err) {
@@ -138,7 +138,7 @@ func (h *Handler) UpdateCategory(w http.ResponseWriter, r *http.Request) {
 	if in.IsActive != nil {
 		active = *in.IsActive
 	}
-	tag, err := h.DB.Exec(r.Context(), `UPDATE expense_categories SET name=$3, is_active=$4 WHERE id=$1::uuid AND outlet_id::text=$2`,
+	tag, err := h.DB.Exec(r.Context(), `UPDATE finance.expense_categories SET name=$3, is_active=$4 WHERE id=$1::bigint AND outlet_id=$2::bigint`,
 		id, auth.OutletID(r.Context()), in.Name, active)
 	if err != nil {
 		if isDup(err) {
@@ -163,7 +163,7 @@ func (h *Handler) DeleteCategory(w http.ResponseWriter, r *http.Request) {
 	}
 	outlet := auth.OutletID(r.Context())
 	var n int
-	if err := h.DB.QueryRow(r.Context(), `SELECT count(*) FROM expenses WHERE category_id=$1::uuid AND outlet_id::text=$2`, id, outlet).Scan(&n); err != nil {
+	if err := h.DB.QueryRow(r.Context(), `SELECT count(*) FROM finance.expenses WHERE category_id=$1::bigint AND outlet_id=$2::bigint`, id, outlet).Scan(&n); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -171,7 +171,7 @@ func (h *Handler) DeleteCategory(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusConflict, "this category has expenses. Turn it off instead of deleting it")
 		return
 	}
-	tag, err := h.DB.Exec(r.Context(), `DELETE FROM expense_categories WHERE id=$1::uuid AND outlet_id::text=$2`, id, outlet)
+	tag, err := h.DB.Exec(r.Context(), `DELETE FROM finance.expense_categories WHERE id=$1::bigint AND outlet_id=$2::bigint`, id, outlet)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -235,15 +235,15 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cat := r.URL.Query().Get("category_id")
-	if cat != "" && !httpx.IsUUID(cat) {
+	if cat != "" && !httpx.IsID(cat) {
 		httpx.Error(w, http.StatusBadRequest, "invalid category")
 		return
 	}
 	rows, err := h.DB.Query(r.Context(), `
 		SELECT e.id::text, e.category_id::text, c.name, to_char(e.expense_date,'YYYY-MM-DD'), e.amount,
 		       COALESCE(e.paid_via,''), COALESCE(e.note,''), COALESCE(u.name,'')
-		FROM expenses e JOIN expense_categories c ON c.id=e.category_id LEFT JOIN users u ON u.id=e.created_by
-		WHERE e.outlet_id::text=$1 AND e.expense_date BETWEEN $2::date AND $3::date
+		FROM finance.expenses e JOIN finance.expense_categories c ON c.id=e.category_id LEFT JOIN core.users u ON u.id=e.created_by
+		WHERE e.outlet_id=$1::bigint AND e.expense_date BETWEEN $2::date AND $3::date
 		  AND ($4='' OR e.category_id::text=$4)
 		ORDER BY e.expense_date DESC, e.created_at DESC LIMIT 1000`, auth.OutletID(r.Context()), from, to, cat)
 	if err != nil {
@@ -278,7 +278,7 @@ func (in *expenseIn) valid(w http.ResponseWriter) (time.Time, bool) {
 	in.PaidVia = strings.ToLower(strings.TrimSpace(in.PaidVia))
 	d, ok := parseDate(in.Date)
 	switch {
-	case !httpx.IsUUID(in.CategoryID):
+	case !httpx.IsID(in.CategoryID):
 		httpx.Error(w, http.StatusBadRequest, "choose a category")
 	case !ok:
 		httpx.Error(w, http.StatusBadRequest, "date must look like 2026-05-31")
@@ -299,7 +299,7 @@ func (in *expenseIn) valid(w http.ResponseWriter) (time.Time, bool) {
 // categoryOK checks the category belongs to this outlet.
 func (h *Handler) categoryOK(w http.ResponseWriter, r *http.Request, id string) bool {
 	var active bool
-	err := h.DB.QueryRow(r.Context(), `SELECT is_active FROM expense_categories WHERE id=$1::uuid AND outlet_id::text=$2`,
+	err := h.DB.QueryRow(r.Context(), `SELECT is_active FROM finance.expense_categories WHERE id=$1::bigint AND outlet_id=$2::bigint`,
 		id, auth.OutletID(r.Context())).Scan(&active)
 	if err != nil {
 		httpx.Error(w, http.StatusBadRequest, "this category does not exist")
@@ -319,8 +319,8 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	var id string
 	err := h.DB.QueryRow(r.Context(), `
-		INSERT INTO expenses (outlet_id, category_id, expense_date, amount, paid_via, note, created_by)
-		VALUES ($1::uuid,$2::uuid,$3::date,$4,NULLIF($5,''),NULLIF($6,''),$7::uuid) RETURNING id::text`,
+		INSERT INTO finance.expenses (outlet_id, category_id, expense_date, amount, paid_via, note, created_by)
+		VALUES ($1::bigint,$2::bigint,$3::date,$4,NULLIF($5,''),NULLIF($6,''),$7::bigint) RETURNING id::text`,
 		auth.OutletID(r.Context()), in.CategoryID, d.Format("2006-01-02"), in.Amount, in.PaidVia, in.Note,
 		auth.FromContext(r.Context()).Subject).Scan(&id)
 	if err != nil {
@@ -346,14 +346,14 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 	var oldAmount int64
 	var oldDate string
-	if err := h.DB.QueryRow(r.Context(), `SELECT amount, to_char(expense_date,'YYYY-MM-DD') FROM expenses WHERE id=$1::uuid AND outlet_id::text=$2`,
+	if err := h.DB.QueryRow(r.Context(), `SELECT amount, to_char(expense_date,'YYYY-MM-DD') FROM finance.expenses WHERE id=$1::bigint AND outlet_id=$2::bigint`,
 		id, auth.OutletID(r.Context())).Scan(&oldAmount, &oldDate); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
 	if _, err := h.DB.Exec(r.Context(), `
-		UPDATE expenses SET category_id=$3::uuid, expense_date=$4::date, amount=$5, paid_via=NULLIF($6,''), note=NULLIF($7,'')
-		WHERE id=$1::uuid AND outlet_id::text=$2`,
+		UPDATE finance.expenses SET category_id=$3::bigint, expense_date=$4::date, amount=$5, paid_via=NULLIF($6,''), note=NULLIF($7,'')
+		WHERE id=$1::bigint AND outlet_id=$2::bigint`,
 		id, auth.OutletID(r.Context()), in.CategoryID, d.Format("2006-01-02"), in.Amount, in.PaidVia, in.Note); err != nil {
 		httpx.Fail(w, err)
 		return
@@ -369,7 +369,7 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	}
 	var amount int64
 	var date string
-	err := h.DB.QueryRow(r.Context(), `DELETE FROM expenses WHERE id=$1::uuid AND outlet_id::text=$2 RETURNING amount, to_char(expense_date,'YYYY-MM-DD')`,
+	err := h.DB.QueryRow(r.Context(), `DELETE FROM finance.expenses WHERE id=$1::bigint AND outlet_id=$2::bigint RETURNING amount, to_char(expense_date,'YYYY-MM-DD')`,
 		id, auth.OutletID(r.Context())).Scan(&amount, &date)
 	if err != nil {
 		httpx.Fail(w, err)
@@ -410,21 +410,21 @@ func (h *Handler) Summary(w http.ResponseWriter, r *http.Request) {
 		}
 		return out, rows.Err()
 	}
-	where := ` WHERE e.outlet_id::text=$1 AND e.expense_date BETWEEN $2::date AND $3::date`
-	byCat, err := run(`SELECT c.id::text, c.name, sum(e.amount)::bigint, count(*)::int FROM expenses e
-		JOIN expense_categories c ON c.id=e.category_id` + where + ` GROUP BY c.id, c.name ORDER BY 3 DESC`)
+	where := ` WHERE e.outlet_id=$1::bigint AND e.expense_date BETWEEN $2::date AND $3::date`
+	byCat, err := run(`SELECT c.id::text, c.name, sum(e.amount)::bigint, count(*)::int FROM finance.expenses e
+		JOIN finance.expense_categories c ON c.id=e.category_id` + where + ` GROUP BY c.id, c.name ORDER BY 3 DESC`)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
 	}
 	byDay, err := run(`SELECT to_char(e.expense_date,'YYYY-MM-DD'), to_char(e.expense_date,'DD Mon'), sum(e.amount)::bigint, count(*)::int
-		FROM expenses e` + where + ` GROUP BY e.expense_date ORDER BY e.expense_date`)
+		FROM finance.expenses e` + where + ` GROUP BY e.expense_date ORDER BY e.expense_date`)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
 	}
 	byMonth, err := run(`SELECT to_char(e.expense_date,'YYYY-MM'), to_char(e.expense_date,'Mon YYYY'), sum(e.amount)::bigint, count(*)::int
-		FROM expenses e` + where + ` GROUP BY 1, 2 ORDER BY 1`)
+		FROM finance.expenses e` + where + ` GROUP BY 1, 2 ORDER BY 1`)
 	if err != nil {
 		httpx.Fail(w, err)
 		return

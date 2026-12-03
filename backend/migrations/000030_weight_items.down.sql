@@ -1,2 +1,0 @@
-ALTER TABLE order_items DROP COLUMN IF EXISTS rate_per_kg, DROP COLUMN IF EXISTS weight_g;
-ALTER TABLE items DROP COLUMN IF EXISTS sold_by;

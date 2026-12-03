@@ -29,9 +29,9 @@ type lead struct {
 const leadSelect = `
 	SELECT l.id::text, l.business_name, l.contact_name, l.phone, COALESCE(l.email,''), COALESCE(l.city,''), l.stage,
 	       COALESCE(l.notes,''), l.owner_id::text, COALESCE(u.name,''),
-	       (SELECT b.id::text FROM brands b WHERE b.lead_id=l.id LIMIT 1),
-	       (SELECT count(*) FROM crm_lead_notes n WHERE n.lead_id=l.id), l.created_at, l.updated_at
-	FROM leads l LEFT JOIN crm_users u ON u.id=l.owner_id`
+	       (SELECT b.id::text FROM core.brands b WHERE b.lead_id=l.id LIMIT 1),
+	       (SELECT count(*) FROM crm.lead_notes n WHERE n.lead_id=l.id), l.created_at, l.updated_at
+	FROM crm.leads l LEFT JOIN crm.users u ON u.id=l.owner_id`
 
 func scanLead(row interface{ Scan(...any) error }) (lead, error) {
 	var l lead
@@ -48,7 +48,7 @@ func (h *Handler) ListLeads(w http.ResponseWriter, r *http.Request) {
 	if owner == "me" {
 		owner = actorOf(r).ID
 	}
-	if owner != "" && owner != "none" && !httpx.IsUUID(owner) {
+	if owner != "" && owner != "none" && !httpx.IsID(owner) {
 		bad(w, "invalid owner")
 		return
 	}
@@ -117,7 +117,7 @@ func (in *leadIn) validate() string {
 	if in.OwnerID != nil && *in.OwnerID == "" {
 		in.OwnerID = nil
 	}
-	if in.OwnerID != nil && !httpx.IsUUID(*in.OwnerID) {
+	if in.OwnerID != nil && !httpx.IsID(*in.OwnerID) {
 		return "invalid owner"
 	}
 	return ""
@@ -128,7 +128,7 @@ func (h *Handler) ownerOK(r *http.Request, id *string) bool {
 		return true
 	}
 	var ok bool
-	err := h.DB.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM crm_users WHERE id::text=$1 AND is_active)`, *id).Scan(&ok)
+	err := h.DB.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM crm.users WHERE id=$1::bigint AND is_active)`, *id).Scan(&ok)
 	return err == nil && ok
 }
 
@@ -154,15 +154,15 @@ func (h *Handler) CreateLead(w http.ResponseWriter, r *http.Request) {
 	}
 	var id string
 	err := h.DB.QueryRow(r.Context(), `
-		INSERT INTO leads (business_name, contact_name, phone, email, city, stage, notes, owner_id)
-		VALUES ($1,$2,$3,NULLIF($4,''),NULLIF($5,''),$6,NULLIF($7,''),$8::uuid) RETURNING id::text`,
+		INSERT INTO crm.leads (business_name, contact_name, phone, email, city, stage, notes, owner_id)
+		VALUES ($1,$2,$3,NULLIF($4,''),NULLIF($5,''),$6,NULLIF($7,''),$8::bigint) RETURNING id::text`,
 		in.BusinessName, in.ContactName, in.Phone, in.Email, in.City, in.Stage, in.Notes, in.OwnerID).Scan(&id)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
 	}
 	h.auditNow(r, "lead.create", "lead", id, map[string]any{"business_name": in.BusinessName, "stage": in.Stage})
-	l, err := scanLead(h.DB.QueryRow(r.Context(), leadSelect+` WHERE l.id::text=$1`, id))
+	l, err := scanLead(h.DB.QueryRow(r.Context(), leadSelect+` WHERE l.id=$1::bigint`, id))
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -182,15 +182,15 @@ func (h *Handler) GetLead(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	l, err := scanLead(h.DB.QueryRow(r.Context(), leadSelect+` WHERE l.id::text=$1`, id))
+	l, err := scanLead(h.DB.QueryRow(r.Context(), leadSelect+` WHERE l.id=$1::bigint`, id))
 	if err != nil {
 		httpx.Fail(w, err)
 		return
 	}
 	rows, err := h.DB.Query(r.Context(), `
 		SELECT n.id::text, COALESCE(u.name,'System'), n.body, n.created_at
-		FROM crm_lead_notes n LEFT JOIN crm_users u ON u.id=n.author_id
-		WHERE n.lead_id::text=$1 ORDER BY n.created_at DESC`, id)
+		FROM crm.lead_notes n LEFT JOIN crm.users u ON u.id=n.author_id
+		WHERE n.lead_id=$1::bigint ORDER BY n.created_at DESC`, id)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -226,7 +226,7 @@ func (h *Handler) UpdateLead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var old string
-	if err := h.DB.QueryRow(r.Context(), `SELECT stage FROM leads WHERE id::text=$1`, id).Scan(&old); err != nil {
+	if err := h.DB.QueryRow(r.Context(), `SELECT stage FROM crm.leads WHERE id=$1::bigint`, id).Scan(&old); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -235,19 +235,19 @@ func (h *Handler) UpdateLead(w http.ResponseWriter, r *http.Request) {
 		stage = old
 	}
 	_, err := h.DB.Exec(r.Context(), `
-		UPDATE leads SET business_name=$2, contact_name=$3, phone=$4, email=NULLIF($5,''), city=NULLIF($6,''),
-		       stage=$7, notes=NULLIF($8,''), owner_id=$9::uuid WHERE id::text=$1`,
+		UPDATE crm.leads SET business_name=$2, contact_name=$3, phone=$4, email=NULLIF($5,''), city=NULLIF($6,''),
+		       stage=$7, notes=NULLIF($8,''), owner_id=$9::bigint WHERE id=$1::bigint`,
 		id, in.BusinessName, in.ContactName, in.Phone, in.Email, in.City, stage, in.Notes, in.OwnerID)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
 	}
 	if stage != old {
-		_, _ = h.DB.Exec(r.Context(), `INSERT INTO crm_lead_notes (lead_id, author_id, body) VALUES ($1::uuid,$2::uuid,$3)`,
+		_, _ = h.DB.Exec(r.Context(), `INSERT INTO crm.lead_notes (lead_id, author_id, body) VALUES ($1::bigint,$2::bigint,$3)`,
 			id, actorOf(r).ID, "Stage changed: "+old+" to "+stage)
 	}
 	h.auditNow(r, "lead.update", "lead", id, map[string]any{"business_name": in.BusinessName, "stage": stage})
-	l, err := scanLead(h.DB.QueryRow(r.Context(), leadSelect+` WHERE l.id::text=$1`, id))
+	l, err := scanLead(h.DB.QueryRow(r.Context(), leadSelect+` WHERE l.id=$1::bigint`, id))
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -271,16 +271,16 @@ func (h *Handler) SetLeadStage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var old string
-	if err := h.DB.QueryRow(r.Context(), `SELECT stage FROM leads WHERE id::text=$1`, id).Scan(&old); err != nil {
+	if err := h.DB.QueryRow(r.Context(), `SELECT stage FROM crm.leads WHERE id=$1::bigint`, id).Scan(&old); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
 	if old != in.Stage {
-		if _, err := h.DB.Exec(r.Context(), `UPDATE leads SET stage=$2 WHERE id::text=$1`, id, in.Stage); err != nil {
+		if _, err := h.DB.Exec(r.Context(), `UPDATE crm.leads SET stage=$2 WHERE id=$1::bigint`, id, in.Stage); err != nil {
 			httpx.Fail(w, err)
 			return
 		}
-		_, _ = h.DB.Exec(r.Context(), `INSERT INTO crm_lead_notes (lead_id, author_id, body) VALUES ($1::uuid,$2::uuid,$3)`,
+		_, _ = h.DB.Exec(r.Context(), `INSERT INTO crm.lead_notes (lead_id, author_id, body) VALUES ($1::bigint,$2::bigint,$3)`,
 			id, actorOf(r).ID, "Stage changed: "+old+" to "+in.Stage)
 		h.auditNow(r, "lead.stage", "lead", id, map[string]any{"from": old, "to": in.Stage})
 	}
@@ -305,7 +305,7 @@ func (h *Handler) AddLeadNote(w http.ResponseWriter, r *http.Request) {
 	}
 	var n leadNote
 	err := h.DB.QueryRow(r.Context(), `
-		INSERT INTO crm_lead_notes (lead_id, author_id, body) VALUES ($1::uuid,$2::uuid,$3)
+		INSERT INTO crm.lead_notes (lead_id, author_id, body) VALUES ($1::bigint,$2::bigint,$3)
 		RETURNING id::text, body, created_at`,
 		id, actorOf(r).ID, in.Body).Scan(&n.ID, &n.Body, &n.CreatedAt)
 	n.Author = actorOf(r).Name
@@ -323,7 +323,7 @@ func (h *Handler) DeleteLead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var linked bool
-	if err := h.DB.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM brands WHERE lead_id::text=$1)`, id).Scan(&linked); err != nil {
+	if err := h.DB.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM core.brands WHERE lead_id=$1::bigint)`, id).Scan(&linked); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -331,7 +331,7 @@ func (h *Handler) DeleteLead(w http.ResponseWriter, r *http.Request) {
 		conflict(w, "this lead was converted to a restaurant and cannot be deleted")
 		return
 	}
-	tag, err := h.DB.Exec(r.Context(), `DELETE FROM leads WHERE id::text=$1`, id)
+	tag, err := h.DB.Exec(r.Context(), `DELETE FROM crm.leads WHERE id=$1::bigint`, id)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -350,13 +350,13 @@ func leadForward(r *http.Request, q querier, brandID, to string) {
 	if to == "paid" {
 		from = []string{"new", "demo", "trial"}
 	}
-	_, _ = q.Exec(r.Context(), `UPDATE leads SET stage=$2 WHERE id=(SELECT lead_id FROM brands WHERE id::text=$1) AND stage = ANY($3)`,
+	_, _ = q.Exec(r.Context(), `UPDATE crm.leads SET stage=$2 WHERE id=(SELECT lead_id FROM core.brands WHERE id=$1::bigint) AND stage = ANY($3)`,
 		brandID, to, from)
 }
 
 // StaffOptions lists active CRM users (for "assigned to" pickers). Any signed-in CRM user may call it.
 func (h *Handler) StaffOptions(w http.ResponseWriter, r *http.Request) {
-	rows, err := h.DB.Query(r.Context(), `SELECT id::text, name, role FROM crm_users WHERE is_active ORDER BY name`)
+	rows, err := h.DB.Query(r.Context(), `SELECT id::text, name, role FROM crm.users WHERE is_active ORDER BY name`)
 	if err != nil {
 		httpx.Fail(w, err)
 		return

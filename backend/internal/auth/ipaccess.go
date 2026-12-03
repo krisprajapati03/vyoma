@@ -99,11 +99,11 @@ func (a *IPAccess) rules(ctx context.Context, outletID string) (cachedRules, err
 	a.mu.Unlock()
 
 	c := cachedRules{exp: time.Now().Add(10 * time.Second)}
-	if err := a.DB.QueryRow(ctx, `SELECT ip_lock FROM outlets WHERE id::text=$1`, outletID).Scan(&c.locked); err != nil {
+	if err := a.DB.QueryRow(ctx, `SELECT ip_lock FROM core.outlets WHERE id=$1::bigint`, outletID).Scan(&c.locked); err != nil {
 		return c, err
 	}
 	if c.locked {
-		rows, err := a.DB.Query(ctx, `SELECT cidr::text FROM outlet_allowed_ips WHERE outlet_id::text=$1`, outletID)
+		rows, err := a.DB.Query(ctx, `SELECT cidr::text FROM core.outlet_allowed_ips WHERE outlet_id=$1::bigint`, outletID)
 		if err != nil {
 			return c, err
 		}

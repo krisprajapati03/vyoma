@@ -23,8 +23,8 @@ func nextInvoiceNo(r *http.Request, q querier) (string, error) {
 	fy := financialYear(time.Now())
 	var n int
 	err := q.QueryRow(r.Context(), `
-		INSERT INTO crm_invoice_seq (fy, last) VALUES ($1, 1)
-		ON CONFLICT (fy) DO UPDATE SET last = crm_invoice_seq.last + 1 RETURNING last`, fy).Scan(&n)
+		INSERT INTO crm.invoice_seq (fy, last) VALUES ($1, 1)
+		ON CONFLICT (fy) DO UPDATE SET last = invoice_seq.last + 1 RETURNING last`, fy).Scan(&n)
 	if err != nil {
 		return "", err
 	}
@@ -86,19 +86,19 @@ func createInvoiceLines(r *http.Request, q querier, actor, brandID, subID, desc 
 	}
 	var id string
 	err = q.QueryRow(r.Context(), `
-		INSERT INTO crm_invoices (invoice_no, brand_id, subscription_id, description, subtotal, tax_bp, tax_amount, total, period_applied, created_by)
-		VALUES ($1,$2::uuid,$3::uuid,$4,$5,$6,$7,$8,$9,$10::uuid) RETURNING id::text`,
+		INSERT INTO crm.invoices (invoice_no, brand_id, subscription_id, description, subtotal, tax_bp, tax_amount, total, period_applied, created_by)
+		VALUES ($1,$2::bigint,$3::bigint,$4,$5,$6,$7,$8,$9,$10::bigint) RETURNING id::text`,
 		no, brandID, sub, desc, subtotal, gstBP, tax, subtotal+tax, applied, actor).Scan(&id)
 	if err != nil {
 		return "", "", err
 	}
 	for i, l := range lines {
-		if _, err = q.Exec(r.Context(), `INSERT INTO crm_invoice_lines (invoice_id, position, description, kind, amount) VALUES ($1::uuid,$2,$3,'fee',$4)`,
+		if _, err = q.Exec(r.Context(), `INSERT INTO crm.invoice_lines (invoice_id, position, description, kind, amount) VALUES ($1::bigint,$2,$3,'fee',$4)`,
 			id, i+1, l.Desc, l.Amount); err != nil {
 			return "", "", err
 		}
 	}
-	if _, err = q.Exec(r.Context(), `INSERT INTO crm_invoice_lines (invoice_id, position, description, kind, amount) VALUES ($1::uuid,$2,'GST @ 18%','tax',$3)`,
+	if _, err = q.Exec(r.Context(), `INSERT INTO crm.invoice_lines (invoice_id, position, description, kind, amount) VALUES ($1::bigint,$2,'GST @ 18%','tax',$3)`,
 		id, len(lines)+1, tax); err != nil {
 		return "", "", err
 	}
@@ -117,8 +117,8 @@ func applyPeriod(r *http.Request, q querier, s subState) (time.Time, error) {
 	}
 	ends := addCycle(base, s.Cycle)
 	_, err := q.Exec(r.Context(), `
-		UPDATE subscriptions SET status='active', ends_at=$2, starts_at = CASE WHEN status='active' THEN starts_at ELSE now() END
-		WHERE id::text=$1`, s.ID, ends)
+		UPDATE crm.subscriptions SET status='active', ends_at=$2, starts_at = CASE WHEN status='active' THEN starts_at ELSE now() END
+		WHERE id=$1::bigint`, s.ID, ends)
 	if err != nil {
 		return ends, err
 	}
@@ -147,10 +147,10 @@ type invoiceRow struct {
 
 const invoiceSelect = `
 	SELECT i.id::text, i.invoice_no, i.brand_id::text, b.name, i.description, i.subtotal, i.tax_amount, i.total,
-	       COALESCE((SELECT SUM(amount) FROM crm_payments p WHERE p.invoice_id=i.id),0)::bigint, i.status,
+	       COALESCE((SELECT SUM(amount) FROM crm.payments p WHERE p.invoice_id=i.id),0)::bigint, i.status,
 	       to_char(i.issued_on,'YYYY-MM-DD'), to_char(i.due_on,'YYYY-MM-DD'),
 	       (i.status='unpaid' AND i.due_on < (now() AT TIME ZONE 'Asia/Kolkata')::date), i.created_at
-	FROM crm_invoices i JOIN brands b ON b.id=i.brand_id`
+	FROM crm.invoices i JOIN core.brands b ON b.id=i.brand_id`
 
 func scanInvoice(row rowScanner) (invoiceRow, error) {
 	var i invoiceRow
@@ -162,7 +162,7 @@ func scanInvoice(row rowScanner) (invoiceRow, error) {
 func (h *Handler) ListInvoices(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	status, brand, search := q.Get("status"), q.Get("brand_id"), clean(q.Get("q"))
-	if brand != "" && !httpx.IsUUID(brand) {
+	if brand != "" && !httpx.IsID(brand) {
 		bad(w, "invalid brand")
 		return
 	}
@@ -199,7 +199,7 @@ func (h *Handler) GetInvoice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	inv, err := scanInvoice(h.DB.QueryRow(ctx, invoiceSelect+` WHERE i.id::text=$1`, id))
+	inv, err := scanInvoice(h.DB.QueryRow(ctx, invoiceSelect+` WHERE i.id=$1::bigint`, id))
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -210,10 +210,10 @@ func (h *Handler) GetInvoice(w http.ResponseWriter, r *http.Request) {
 	var paidAt *time.Time
 	_ = h.DB.QueryRow(ctx, `
 		SELECT COALESCE(b.legal_name,''), COALESCE(b.email,''), COALESCE(b.phone,''), i.subscription_id::text,
-		       COALESCE((SELECT p.name FROM subscriptions s JOIN plans p ON p.id=s.plan_id WHERE s.id=i.subscription_id),''), i.paid_at
-		FROM crm_invoices i JOIN brands b ON b.id=i.brand_id WHERE i.id::text=$1`, id).Scan(&legal, &email, &phone, &subID, &plan, &paidAt)
+		       COALESCE((SELECT p.name FROM crm.subscriptions s JOIN crm.plans p ON p.id=s.plan_id WHERE s.id=i.subscription_id),''), i.paid_at
+		FROM crm.invoices i JOIN core.brands b ON b.id=i.brand_id WHERE i.id=$1::bigint`, id).Scan(&legal, &email, &phone, &subID, &plan, &paidAt)
 	var gstin, address string
-	_ = h.DB.QueryRow(ctx, `SELECT COALESCE(gstin,''), COALESCE(NULLIF(address,'')||', ','')||COALESCE(city,'') FROM outlets WHERE brand_id::text=$1 ORDER BY created_at LIMIT 1`, inv.BrandID).Scan(&gstin, &address)
+	_ = h.DB.QueryRow(ctx, `SELECT COALESCE(gstin,''), COALESCE(NULLIF(address,'')||', ','')||COALESCE(city,'') FROM core.outlets WHERE brand_id=$1::bigint ORDER BY created_at LIMIT 1`, inv.BrandID).Scan(&gstin, &address)
 
 	type line struct {
 		Description string `json:"description"`
@@ -221,7 +221,7 @@ func (h *Handler) GetInvoice(w http.ResponseWriter, r *http.Request) {
 		Amount      int64  `json:"amount"`
 	}
 	lines := []line{}
-	rows, err := h.DB.Query(ctx, `SELECT description, kind, amount FROM crm_invoice_lines WHERE invoice_id::text=$1 ORDER BY position`, id)
+	rows, err := h.DB.Query(ctx, `SELECT description, kind, amount FROM crm.invoice_lines WHERE invoice_id=$1::bigint ORDER BY position`, id)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -249,7 +249,7 @@ func (h *Handler) GetInvoice(w http.ResponseWriter, r *http.Request) {
 	pays := []payment{}
 	rows, err = h.DB.Query(ctx, `
 		SELECT p.id::text, p.amount, p.method, p.reference, to_char(p.paid_on,'YYYY-MM-DD'), COALESCE(u.name,''), p.created_at
-		FROM crm_payments p LEFT JOIN crm_users u ON u.id=p.received_by WHERE p.invoice_id::text=$1 ORDER BY p.created_at`, id)
+		FROM crm.payments p LEFT JOIN crm.users u ON u.id=p.received_by WHERE p.invoice_id=$1::bigint ORDER BY p.created_at`, id)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -302,7 +302,7 @@ func (h *Handler) CreateInvoice(w http.ResponseWriter, r *http.Request) {
 	applied := true // one-off invoices never touch a subscription
 	var subLinesOut []feeLine
 	if in.SubscriptionID != "" {
-		if !httpx.IsUUID(in.SubscriptionID) {
+		if !httpx.IsID(in.SubscriptionID) {
 			bad(w, "invalid subscription")
 			return
 		}
@@ -313,7 +313,7 @@ func (h *Handler) CreateInvoice(w http.ResponseWriter, r *http.Request) {
 		err := h.DB.QueryRow(ctx, `
 			SELECT s.brand_id::text, p.name, s.billing_cycle, CASE WHEN s.billing_cycle='yearly' THEN p.price_yearly ELSE p.price_monthly END,
 			       CASE WHEN s.billing_cycle='yearly' THEN p.extra_user_yearly ELSE p.extra_user_monthly END, s.extra_users, s.status
-			FROM subscriptions s JOIN plans p ON p.id=s.plan_id WHERE s.id::text=$1`, in.SubscriptionID).Scan(&brandID, &planName, &cycle, &price, &extraEach, &extras, &status)
+			FROM crm.subscriptions s JOIN crm.plans p ON p.id=s.plan_id WHERE s.id=$1::bigint`, in.SubscriptionID).Scan(&brandID, &planName, &cycle, &price, &extraEach, &extras, &status)
 		if err != nil {
 			bad(w, "the subscription does not exist")
 			return
@@ -336,7 +336,7 @@ func (h *Handler) CreateInvoice(w http.ResponseWriter, r *http.Request) {
 		}
 		applied = false // paying it adds one billing cycle
 	}
-	if !httpx.IsUUID(brandID) {
+	if !httpx.IsID(brandID) {
 		bad(w, "choose a restaurant or a subscription")
 		return
 	}
@@ -349,7 +349,7 @@ func (h *Handler) CreateInvoice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var exists bool
-	if err := h.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM brands WHERE id::text=$1)`, brandID).Scan(&exists); err != nil || !exists {
+	if err := h.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM core.brands WHERE id=$1::bigint)`, brandID).Scan(&exists); err != nil || !exists {
 		bad(w, "the restaurant does not exist")
 		return
 	}
@@ -382,7 +382,7 @@ func (h *Handler) VoidInvoice(w http.ResponseWriter, r *http.Request) {
 	}
 	var paid int64
 	var status string
-	_ = h.DB.QueryRow(r.Context(), `SELECT status, COALESCE((SELECT SUM(amount) FROM crm_payments WHERE invoice_id=i.id),0) FROM crm_invoices i WHERE id::text=$1`, id).Scan(&status, &paid)
+	_ = h.DB.QueryRow(r.Context(), `SELECT status, COALESCE((SELECT SUM(amount) FROM crm.payments WHERE invoice_id=i.id),0) FROM crm.invoices i WHERE id=$1::bigint`, id).Scan(&status, &paid)
 	if status == "" {
 		httpx.Error(w, http.StatusNotFound, "not found")
 		return
@@ -391,7 +391,7 @@ func (h *Handler) VoidInvoice(w http.ResponseWriter, r *http.Request) {
 		conflict(w, "only an invoice with no payment can be voided")
 		return
 	}
-	if _, err := h.DB.Exec(r.Context(), `UPDATE crm_invoices SET status='void' WHERE id::text=$1`, id); err != nil {
+	if _, err := h.DB.Exec(r.Context(), `UPDATE crm.invoices SET status='void' WHERE id=$1::bigint`, id); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -449,7 +449,7 @@ func (h *Handler) RecordPayment(w http.ResponseWriter, r *http.Request) {
 	var total int64
 	var subID *string
 	var applied bool
-	err = tx.QueryRow(ctx, `SELECT status, total, brand_id::text, subscription_id::text, period_applied FROM crm_invoices WHERE id::text=$1 FOR UPDATE`, id).
+	err = tx.QueryRow(ctx, `SELECT status, total, brand_id::text, subscription_id::text, period_applied FROM crm.invoices WHERE id=$1::bigint FOR UPDATE`, id).
 		Scan(&status, &total, &brandID, &subID, &applied)
 	if err != nil {
 		httpx.Fail(w, err)
@@ -460,7 +460,7 @@ func (h *Handler) RecordPayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var paid int64
-	if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(amount),0) FROM crm_payments WHERE invoice_id::text=$1`, id).Scan(&paid); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(amount),0) FROM crm.payments WHERE invoice_id=$1::bigint`, id).Scan(&paid); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -474,15 +474,15 @@ func (h *Handler) RecordPayment(w http.ResponseWriter, r *http.Request) {
 	}
 	var payID string
 	if err := tx.QueryRow(ctx, `
-		INSERT INTO crm_payments (invoice_id, amount, method, reference, paid_on, received_by)
-		VALUES ($1::uuid,$2,$3,$4,$5::date,$6::uuid) RETURNING id::text`, id, in.Amount, in.Method, in.Reference, paidOn, actor).Scan(&payID); err != nil {
+		INSERT INTO crm.payments (invoice_id, amount, method, reference, paid_on, received_by)
+		VALUES ($1::bigint,$2,$3,$4,$5::date,$6::bigint) RETURNING id::text`, id, in.Amount, in.Method, in.Reference, paidOn, actor).Scan(&payID); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
 	fullyPaid := in.Amount == balance
 	var newEnd *time.Time
 	if fullyPaid {
-		if _, err := tx.Exec(ctx, `UPDATE crm_invoices SET status='paid', paid_at=now() WHERE id::text=$1`, id); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE crm.invoices SET status='paid', paid_at=now() WHERE id=$1::bigint`, id); err != nil {
 			httpx.Fail(w, err)
 			return
 		}
@@ -499,7 +499,7 @@ func (h *Handler) RecordPayment(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				newEnd = &ends
-				if _, err := tx.Exec(ctx, `UPDATE crm_invoices SET period_applied=true WHERE id::text=$1`, id); err != nil {
+				if _, err := tx.Exec(ctx, `UPDATE crm.invoices SET period_applied=true WHERE id=$1::bigint`, id); err != nil {
 					httpx.Fail(w, err)
 					return
 				}

@@ -32,8 +32,8 @@ func loadFeatures(ctx context.Context, db *pgxpool.Pool, brandID string) (map[st
 	}
 	var raw map[string]any
 	err := db.QueryRow(ctx, `
-		SELECT p.features FROM subscriptions s JOIN plans p ON p.id=s.plan_id
-		WHERE s.brand_id::text=$1 AND s.status IN ('trial','active') AND s.ends_at > now() - make_interval(days => $2)
+		SELECT p.features FROM crm.subscriptions s JOIN crm.plans p ON p.id=s.plan_id
+		WHERE s.brand_id=$1::bigint AND s.status IN ('trial','active') AND s.ends_at > now() - make_interval(days => $2)
 		ORDER BY s.ends_at DESC LIMIT 1`, brandID, graceDays).Scan(&raw)
 	feats := map[string]bool{}
 	switch {
@@ -46,7 +46,7 @@ func loadFeatures(ctx context.Context, db *pgxpool.Pool, brandID string) (map[st
 		}
 	case err == pgx.ErrNoRows:
 		var total int
-		_ = db.QueryRow(ctx, `SELECT count(*) FROM subscriptions WHERE brand_id::text=$1`, brandID).Scan(&total)
+		_ = db.QueryRow(ctx, `SELECT count(*) FROM crm.subscriptions WHERE brand_id=$1::bigint`, brandID).Scan(&total)
 		if total == 0 {
 			feats["*"] = true // not limited (development / no plan yet)
 		}

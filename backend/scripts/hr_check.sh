@@ -52,7 +52,7 @@ expect "manager GET /advances/balances"  403 $MANAGER GET /advances/balances
 expect "manager POST /advances"          403 $MANAGER POST /advances '{}'
 expect "manager GET /payroll"            403 $MANAGER GET /payroll
 expect "manager POST /payroll/generate"  403 $MANAGER POST /payroll/generate "{\"month\":\"$PM\"}"
-expect "manager GET payslip"             403 $MANAGER GET /payroll/00000000-0000-0000-0000-000000000000
+expect "manager GET payslip"             403 $MANAGER GET /payroll/999999999
 expect "no token rejected"               401 "" GET /expenses
 
 echo "== expenses =="
@@ -67,7 +67,7 @@ expect "amount zero rejected"       400 $MANAGER POST /expenses "{\"category_id\
 expect "negative amount rejected"   400 $MANAGER POST /expenses "{\"category_id\":\"$CAT\",\"expense_date\":\"$TODAY\",\"amount\":-5}"
 expect "future date rejected"       400 $MANAGER POST /expenses "{\"category_id\":\"$CAT\",\"expense_date\":\"$TOMORROW\",\"amount\":100}"
 expect "bad paid_via rejected"      400 $MANAGER POST /expenses "{\"category_id\":\"$CAT\",\"expense_date\":\"$TODAY\",\"amount\":100,\"paid_via\":\"gold\"}"
-expect "unknown category rejected"  400 $MANAGER POST /expenses "{\"category_id\":\"00000000-0000-0000-0000-000000000000\",\"expense_date\":\"$TODAY\",\"amount\":100}"
+expect "unknown category rejected"  400 $MANAGER POST /expenses "{\"category_id\":\"999999999\",\"expense_date\":\"$TODAY\",\"amount\":100}"
 expect "unknown field rejected"     400 $MANAGER POST /expenses "{\"category_id\":\"$CAT\",\"expense_date\":\"$TODAY\",\"amount\":100,\"hack\":1}"
 expect "create expense"             201 $MANAGER POST /expenses "{\"category_id\":\"$CAT\",\"expense_date\":\"$TODAY\",\"amount\":123456,\"paid_via\":\"upi\",\"note\":\"check $SUF\"}"; EXP=$(field id)
 expect "edit expense"               204 $MANAGER PUT /expenses/$EXP "{\"category_id\":\"$CAT\",\"expense_date\":\"$TODAY\",\"amount\":200000,\"paid_via\":\"cash\",\"note\":\"edited\"}"
@@ -79,7 +79,7 @@ grep -q '"by_category"' $OUT && grep -q '"by_day"' $OUT && grep -q '"by_month"' 
 expect "delete expense"             204 $MANAGER DELETE /expenses/$EXP
 expect "delete expense again"       404 $MANAGER DELETE /expenses/$EXP
 expect "delete unused category"     204 $MANAGER DELETE /expense-categories/$NEWCAT
-AUDIT=$(docker exec pos_postgres psql -U pos -d pos_hr -tAc "select count(*) from audit_logs where action like 'expense.%'" 2>/dev/null)
+AUDIT=$(docker exec pos_postgres psql -U pos -d pos_hr -tAc "select count(*) from core.audit_logs where action like 'expense.%'" 2>/dev/null)
 [ -n "$AUDIT" ] && [ "$AUDIT" -ge 3 ] && check "audit log rows written" ok ok || echo "  skip  audit log check (no docker access)"
 
 echo "== employees =="
@@ -87,7 +87,7 @@ expect "name required"              400 $MANAGER POST /employees '{"name":"","sa
 expect "bad salary type"            400 $MANAGER POST /employees '{"name":"X","salary_type":"weekly","base_salary":100}'
 expect "negative salary"            400 $MANAGER POST /employees '{"name":"X","salary_type":"daily","base_salary":-1}'
 expect "bad phone"                  400 $MANAGER POST /employees '{"name":"X","salary_type":"daily","base_salary":1,"phone":"abc"}'
-expect "unknown login user"         400 $MANAGER POST /employees '{"name":"X","salary_type":"daily","base_salary":1,"user_id":"00000000-0000-0000-0000-000000000000"}'
+expect "unknown login user"         400 $MANAGER POST /employees '{"name":"X","salary_type":"daily","base_salary":1,"user_id":"999999999"}'
 expect "create monthly employee"    201 $MANAGER POST /employees "{\"name\":\"Hr Check $SUF\",\"phone\":\"9876543210\",\"designation\":\"Cook\",\"joining_date\":\"2024-01-01\",\"salary_type\":\"monthly\",\"base_salary\":3000000}"; EMP=$(field id)
 expect "create daily employee"      201 $MANAGER POST /employees "{\"name\":\"Hr Daily $SUF\",\"salary_type\":\"daily\",\"base_salary\":50000}"; EMPD=$(field id)
 expect "create third employee"      201 $MANAGER POST /employees "{\"name\":\"Hr Draft $SUF\",\"salary_type\":\"daily\",\"base_salary\":100}"; EMPX=$(field id)
@@ -121,7 +121,7 @@ curl -s -o /dev/null -X PUT $B/api/attendance -H "Authorization: Bearer $MANAGER
 echo "== advances (owner only) =="
 expect "advance amount zero"        400 $OWNER POST /advances "{\"employee_id\":\"$EMP\",\"advance_date\":\"$TODAY\",\"amount\":0}"
 expect "advance future date"        400 $OWNER POST /advances "{\"employee_id\":\"$EMP\",\"advance_date\":\"$TOMORROW\",\"amount\":100}"
-expect "advance unknown employee"   400 $OWNER POST /advances "{\"employee_id\":\"00000000-0000-0000-0000-000000000000\",\"advance_date\":\"$TODAY\",\"amount\":100}"
+expect "advance unknown employee"   400 $OWNER POST /advances "{\"employee_id\":\"999999999\",\"advance_date\":\"$TODAY\",\"amount\":100}"
 expect "create advance 5000"        201 $OWNER POST /advances "{\"employee_id\":\"$EMP\",\"advance_date\":\"$PM-05\",\"amount\":500000,\"note\":\"festival\"}"; ADV=$(field id)
 expect "list open advances"         200 $OWNER GET "/advances?employee_id=$EMP&open=1"
 [ "$(num outstanding < $OUT)" = "500000" ] && check "outstanding is 500000" ok ok || check "outstanding is 500000" 500000 "$(num outstanding < $OUT)"
@@ -169,7 +169,7 @@ expect "new employee without records can be deleted" 201 $MANAGER POST /employee
 expect "delete it"                  204 $MANAGER DELETE /employees/$TMP
 
 echo "== outlet isolation =="
-got=$(curl -s -o /dev/null -w "%{http_code}" $B/api/expenses -H "Authorization: Bearer $OWNER" -H "X-Outlet-ID: 00000000-0000-0000-0000-000000000000")
+got=$(curl -s -o /dev/null -w "%{http_code}" $B/api/expenses -H "Authorization: Bearer $OWNER" -H "X-Outlet-ID: 999999999")
 check "foreign outlet blocked" 403 "$got"
 
 echo

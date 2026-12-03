@@ -65,7 +65,7 @@ var panelOf = map[string]string{
 
 func (h *Handler) ListRoles(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.DB.Query(r.Context(), `
-		SELECT id::text, code, name FROM roles WHERE brand_id IS NULL
+		SELECT id::text, code, name FROM core.roles
 		ORDER BY CASE code WHEN 'owner' THEN 0 WHEN 'manager' THEN 1 WHEN 'cashier' THEN 2 WHEN 'waiter' THEN 3 ELSE 4 END`)
 	if err != nil {
 		httpx.Fail(w, err)
@@ -109,11 +109,11 @@ func (h *Handler) ListUsers(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.DB.Query(r.Context(), `
 		SELECT u.id::text, u.name, COALESCE(u.email,''), COALESCE(u.phone,''), r.id::text, r.code, r.name,
 		       u.is_active, COALESCE(u.pin_hash,'')<>'', COALESCE(u.password_hash,'')<>'',
-		       COALESCE((SELECT array_agg(outlet_id::text) FROM user_outlets WHERE user_id=u.id), '{}'),
+		       COALESCE((SELECT array_agg(outlet_id::text) FROM core.user_outlets WHERE user_id=u.id), '{}'),
 		       u.last_login_at
-		FROM users u JOIN roles r ON r.id=u.role_id
-		WHERE u.brand_id::text=$1
-		  AND ($3 OR u.id::text=$2 OR EXISTS (SELECT 1 FROM user_outlets uo WHERE uo.user_id=u.id AND uo.outlet_id::text = ANY($4)))
+		FROM core.users u JOIN core.roles r ON r.id=u.role_id
+		WHERE u.brand_id=$1::bigint
+		  AND ($3 OR u.id=$2::bigint OR EXISTS (SELECT 1 FROM core.user_outlets uo WHERE uo.user_id=u.id AND uo.outlet_id::text = ANY($4)))
 		ORDER BY u.is_active DESC, u.name`, c.BrandID, c.Subject, isOwner(c), c.OutletIDs)
 	if err != nil {
 		httpx.Fail(w, err)
@@ -158,7 +158,7 @@ func (in *userIn) valid(w http.ResponseWriter, creating bool) bool {
 	switch {
 	case in.Name == "" || len(in.Name) > 80:
 		msg = "name is required"
-	case !httpx.IsUUID(in.RoleID):
+	case !httpx.IsID(in.RoleID):
 		msg = "choose a role"
 	case in.Email != "" && !emailRe.MatchString(in.Email):
 		msg = "email is not valid"
@@ -176,7 +176,7 @@ func (in *userIn) valid(w http.ResponseWriter, creating bool) bool {
 		msg = "assign at least one outlet"
 	}
 	for _, o := range in.OutletIDs {
-		if !httpx.IsUUID(o) {
+		if !httpx.IsID(o) {
 			msg = "invalid outlet"
 		}
 	}
@@ -190,7 +190,7 @@ func (in *userIn) valid(w http.ResponseWriter, creating bool) bool {
 // assignable: the role must be a global role this caller may give (never owner).
 func (h *Handler) assignable(r *http.Request, roleID string) bool {
 	var code string
-	err := h.DB.QueryRow(r.Context(), `SELECT code FROM roles WHERE id=$1::uuid AND brand_id IS NULL`, roleID).Scan(&code)
+	err := h.DB.QueryRow(r.Context(), `SELECT code FROM core.roles WHERE id=$1::bigint`, roleID).Scan(&code)
 	return err == nil && has(rolesCallerMayGive(caller(r)), code)
 }
 
@@ -206,9 +206,9 @@ func (h *Handler) outletsAllowed(r *http.Request, ids []string) bool {
 func (h *Handler) planLimitReached(r *http.Request) bool {
 	var max, used int
 	err := h.DB.QueryRow(r.Context(), `
-		SELECT p.max_users + s.extra_users, (SELECT count(*) FROM users WHERE brand_id::text=$1 AND is_active)
-		FROM subscriptions s JOIN plans p ON p.id=s.plan_id
-		WHERE s.brand_id::text=$1 AND s.status IN ('trial','active') AND s.ends_at > now()
+		SELECT p.max_users + s.extra_users, (SELECT count(*) FROM core.users WHERE brand_id=$1::bigint AND is_active)
+		FROM crm.subscriptions s JOIN crm.plans p ON p.id=s.plan_id
+		WHERE s.brand_id=$1::bigint AND s.status IN ('trial','active') AND s.ends_at > now()
 		ORDER BY s.ends_at DESC LIMIT 1`, caller(r).BrandID).Scan(&max, &used)
 	return err == nil && used >= max // no subscription row = no limit (local/dev)
 }
@@ -252,15 +252,15 @@ func (h *Handler) CreateUser(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(r.Context())
 	var id string
 	err = tx.QueryRow(r.Context(), `
-		INSERT INTO users (brand_id, name, email, phone, password_hash, pin_hash, role_id)
-		VALUES ($1::uuid,$2,NULLIF($3,''),NULLIF($4,''),NULLIF($5,''),NULLIF($6,''),$7::uuid) RETURNING id::text`,
+		INSERT INTO core.users (brand_id, name, email, phone, password_hash, pin_hash, role_id)
+		VALUES ($1::bigint,$2,NULLIF($3,''),NULLIF($4,''),NULLIF($5,''),NULLIF($6,''),$7::bigint) RETURNING id::text`,
 		caller(r).BrandID, in.Name, in.Email, in.Phone, pw, pin, in.RoleID).Scan(&id)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
 	}
 	if _, err := tx.Exec(r.Context(),
-		`INSERT INTO user_outlets (user_id, outlet_id) SELECT $1::uuid, unnest($2::uuid[])`, id, in.OutletIDs); err != nil {
+		`INSERT INTO core.user_outlets (user_id, outlet_id) SELECT $1::bigint, unnest($2::bigint[])`, id, in.OutletIDs); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -285,9 +285,9 @@ func (h *Handler) UpdateUser(w http.ResponseWriter, r *http.Request) {
 	// the target must be in my brand AND visible to me
 	var targetRole, targetRoleID string
 	err := h.DB.QueryRow(r.Context(), `
-		SELECT r.code, r.id::text FROM users u JOIN roles r ON r.id=u.role_id
-		WHERE u.id=$1::uuid AND u.brand_id::text=$2
-		  AND ($3 OR u.id::text=$4 OR EXISTS (SELECT 1 FROM user_outlets uo WHERE uo.user_id=u.id AND uo.outlet_id::text = ANY($5)))`,
+		SELECT r.code, r.id::text FROM core.users u JOIN core.roles r ON r.id=u.role_id
+		WHERE u.id=$1::bigint AND u.brand_id=$2::bigint
+		  AND ($3 OR u.id=$4::bigint OR EXISTS (SELECT 1 FROM core.user_outlets uo WHERE uo.user_id=u.id AND uo.outlet_id::text = ANY($5)))`,
 		id, c.BrandID, isOwner(c), c.Subject, c.OutletIDs).Scan(&targetRole, &targetRoleID)
 	if err == pgx.ErrNoRows {
 		httpx.Error(w, http.StatusNotFound, "not found")
@@ -340,27 +340,27 @@ func (h *Handler) UpdateUser(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(r.Context())
 	// empty password / PIN means "leave as it is"
 	if _, err := tx.Exec(r.Context(), `
-		UPDATE users SET name=$2, email=NULLIF($3,''), phone=NULLIF($4,''), role_id=$5::uuid, is_active=$6,
+		UPDATE core.users SET name=$2, email=NULLIF($3,''), phone=NULLIF($4,''), role_id=$5::bigint, is_active=$6,
 		       password_hash=COALESCE(NULLIF($7,''), password_hash), pin_hash=COALESCE(NULLIF($8,''), pin_hash)
-		WHERE id=$1::uuid`, id, in.Name, in.Email, in.Phone, in.RoleID, active, pw, pin); err != nil {
+		WHERE id=$1::bigint`, id, in.Name, in.Email, in.Phone, in.RoleID, active, pw, pin); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
 	// only touch the outlets I am allowed to manage
 	if _, err := tx.Exec(r.Context(),
-		`DELETE FROM user_outlets WHERE user_id=$1::uuid AND outlet_id::text = ANY($2)`, id, c.OutletIDs); err != nil {
+		`DELETE FROM core.user_outlets WHERE user_id=$1::bigint AND outlet_id::text = ANY($2)`, id, c.OutletIDs); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
 	if _, err := tx.Exec(r.Context(),
-		`INSERT INTO user_outlets (user_id, outlet_id) SELECT $1::uuid, unnest($2::uuid[]) ON CONFLICT DO NOTHING`, id, in.OutletIDs); err != nil {
+		`INSERT INTO core.user_outlets (user_id, outlet_id) SELECT $1::bigint, unnest($2::bigint[]) ON CONFLICT DO NOTHING`, id, in.OutletIDs); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
 	if !active {
 		// a disabled person is signed out everywhere
 		if _, err := tx.Exec(r.Context(),
-			`UPDATE refresh_tokens SET revoked_at=now() WHERE subject_type='user' AND subject_id=$1::uuid AND revoked_at IS NULL`, id); err != nil {
+			`UPDATE core.refresh_tokens SET revoked_at=now() WHERE subject_type='user' AND subject_id=$1::bigint AND revoked_at IS NULL`, id); err != nil {
 			httpx.Fail(w, err)
 			return
 		}

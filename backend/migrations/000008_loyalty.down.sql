@@ -1,0 +1,2 @@
+ALTER TABLE pos.orders DROP CONSTRAINT IF EXISTS orders_customer_fk;
+DROP SCHEMA IF EXISTS loyalty CASCADE;

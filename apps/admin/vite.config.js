@@ -4,7 +4,7 @@ import { appConfig } from '../../shared/vite/appConfig.js'
 export default appConfig({
   root: fileURLToPath(new URL('.', import.meta.url)),
   port: 5174,
-  name: 'POS Admin',
-  shortName: 'Admin',
+  name: 'Vyoma Admin',
+  shortName: 'Vyoma Admin',
   description: 'Restaurant setup, staff, reports and back office',
 })

@@ -50,7 +50,7 @@ expect "bad unit" 400 "$OWNER" POST /stock/materials '{"name":"Bad","unit":"box"
 expect "negative min stock" 400 "$OWNER" POST /stock/materials '{"name":"Bad","unit":"kg","min_stock":-1}'
 expect "display unit of other family" 400 "$OWNER" POST /stock/materials '{"name":"Bad","unit":"kg","display_unit":"ml"}'
 expect "unknown field" 400 "$OWNER" POST /stock/materials '{"name":"Bad","unit":"kg","hack":1}'
-expect "bad id" 400 "$OWNER" PUT /stock/materials/not-a-uuid '{"name":"x","unit":"kg"}'
+expect "bad id" 400 "$OWNER" PUT /stock/materials/not-an-id '{"name":"x","unit":"kg"}'
 
 echo "== materials: create, search, duplicate =="
 expect "create flour" 201 "$OWNER" POST /stock/materials "{\"name\":\"Flour $S\",\"unit\":\"kg\",\"display_unit\":\"g\",\"min_stock\":5,\"cost_per_unit\":5000,\"opening_stock\":2}"
@@ -63,7 +63,7 @@ check "search finds flour" 1 "$(grep -o "\"id\":\"$FLOUR\"" $OUT | wc -l | tr -d
 expect "low filter" 200 "$OWNER" GET "/stock/materials?low=1"
 check "flour is low (2 <= 5)" 1 "$(grep -o "\"id\":\"$FLOUR\"" $OUT | wc -l | tr -d ' ')"
 expect "update flour" 204 "$OWNER" PUT /stock/materials/$FLOUR "{\"name\":\"Flour $S\",\"unit\":\"kg\",\"display_unit\":\"g\",\"min_stock\":1,\"cost_per_unit\":5000}"
-expect "update unknown" 404 "$OWNER" PUT /stock/materials/00000000-0000-0000-0000-000000000000 '{"name":"x","unit":"kg"}'
+expect "update unknown" 404 "$OWNER" PUT /stock/materials/999999999 '{"name":"x","unit":"kg"}'
 
 echo "== suppliers =="
 expect "supplier needs name" 400 "$OWNER" POST /stock/suppliers '{"name":""}'
@@ -77,7 +77,7 @@ echo "== purchase adds stock + weighted average cost =="
 expect "purchase without lines" 400 "$OWNER" POST /stock/purchases '{"lines":[]}'
 expect "purchase zero qty" 400 "$OWNER" POST /stock/purchases "{\"lines\":[{\"material_id\":\"$FLOUR\",\"quantity\":0,\"unit_cost\":100}]}"
 expect "purchase bad status" 400 "$OWNER" POST /stock/purchases "{\"payment_status\":\"later\",\"lines\":[{\"material_id\":\"$FLOUR\",\"quantity\":1,\"unit_cost\":100}]}"
-expect "purchase unknown material" 400 "$OWNER" POST /stock/purchases '{"lines":[{"material_id":"00000000-0000-0000-0000-000000000000","quantity":1,"unit_cost":100}]}'
+expect "purchase unknown material" 400 "$OWNER" POST /stock/purchases '{"lines":[{"material_id":"999999999","quantity":1,"unit_cost":100}]}'
 # flour: 2 kg @ 50.00 + 8 kg @ 60.00 -> 10 kg, average 58.00 = 5800 paise
 expect "create purchase" 201 "$OWNER" POST /stock/purchases "{\"supplier_id\":\"$SUP\",\"invoice_no\":\"INV-$S\",\"payment_status\":\"unpaid\",\"lines\":[{\"material_id\":\"$FLOUR\",\"quantity\":8,\"unit_cost\":6000},{\"material_id\":\"$OIL\",\"quantity\":5,\"unit_cost\":13000}]}"
 PUR=$(field id)
@@ -119,10 +119,10 @@ expect "create category" 201 "$OWNER" POST /categories "{\"name\":\"InvCat $S\"}
 CAT=$(field id)
 expect "create item" 201 "$OWNER" POST /items "{\"category_id\":\"$CAT\",\"name\":\"Roti $S\",\"food_type\":\"veg\",\"price\":2000}"
 ITEM=$(field id)
-expect "recipe unknown item" 404 "$OWNER" PUT /stock/recipes/00000000-0000-0000-0000-000000000000 '{"lines":[]}'
+expect "recipe unknown item" 404 "$OWNER" PUT /stock/recipes/999999999 '{"lines":[]}'
 expect "recipe zero qty" 400 "$OWNER" PUT /stock/recipes/$ITEM "{\"lines\":[{\"material_id\":\"$FLOUR\",\"quantity\":0}]}"
 expect "recipe duplicate material" 400 "$OWNER" PUT /stock/recipes/$ITEM "{\"lines\":[{\"material_id\":\"$FLOUR\",\"quantity\":0.1},{\"material_id\":\"$FLOUR\",\"quantity\":0.2}]}"
-expect "recipe unknown material" 400 "$OWNER" PUT /stock/recipes/$ITEM '{"lines":[{"material_id":"00000000-0000-0000-0000-000000000000","quantity":0.1}]}'
+expect "recipe unknown material" 400 "$OWNER" PUT /stock/recipes/$ITEM '{"lines":[{"material_id":"999999999","quantity":0.1}]}'
 expect "set recipe" 204 "$OWNER" PUT /stock/recipes/$ITEM "{\"lines\":[{\"material_id\":\"$FLOUR\",\"quantity\":0.05},{\"material_id\":\"$OIL\",\"quantity\":0.01}]}"
 expect "get recipe" 200 "$OWNER" GET /stock/recipes/$ITEM
 # flour 0.05 * 5800 = 290 ; oil 0.01 * 13000 = 130 -> 420

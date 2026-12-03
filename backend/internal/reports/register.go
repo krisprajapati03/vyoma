@@ -18,7 +18,7 @@ const pmCTE = `WITH pm AS (
 	SELECT p.bill_id,
 	       COALESCE(sum(p.amount) FILTER (WHERE p.method = 'cash'), 0) AS cash,
 	       COALESCE(sum(p.amount) FILTER (WHERE p.method <> 'cash'), 0) AS online
-	FROM payments p JOIN bills b ON b.id = p.bill_id
+	FROM pos.payments p JOIN pos.bills b ON b.id = p.bill_id
 	WHERE` + billWhere + `GROUP BY p.bill_id)`
 
 // modeWhere keeps only the bills that have a cash part / an online part ($4 = all | cash | online).
@@ -72,7 +72,7 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	drows, err := h.DB.Query(r.Context(), pmCTE+`
 		SELECT (b.paid_at AT TIME ZONE 'Asia/Kolkata')::date, count(*),
 		       COALESCE(sum(pm.cash),0), COALESCE(sum(pm.online),0), COALESCE(sum(b.grand_total),0)
-		FROM bills b LEFT JOIN pm ON pm.bill_id = b.id
+		FROM pos.bills b LEFT JOIN pm ON pm.bill_id = b.id
 		WHERE`+billWhere+`GROUP BY 1 ORDER BY 1`, outlet, d.FromS(), d.ToS())
 	if err != nil {
 		httpx.Fail(w, err)
@@ -101,7 +101,7 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	var matchedBills, matchedAmount int64
 	if err := h.DB.QueryRow(r.Context(), pmCTE+`
 		SELECT count(*), COALESCE(sum(CASE $4 WHEN 'cash' THEN pm.cash WHEN 'online' THEN pm.online ELSE b.grand_total END), 0)
-		FROM bills b LEFT JOIN pm ON pm.bill_id = b.id
+		FROM pos.bills b LEFT JOIN pm ON pm.bill_id = b.id
 		WHERE`+billWhere+modeWhere, outlet, d.FromS(), d.ToS(), mode).Scan(&matchedBills, &matchedAmount); err != nil {
 		httpx.Fail(w, err)
 		return
@@ -120,12 +120,12 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		            CASE WHEN oi.weight_g IS NOT NULL
 		                 THEN CASE WHEN oi.weight_g >= 1000 THEN trim(trailing '.' FROM trim(trailing '0' FROM round(oi.weight_g / 1000.0, 3)::text)) || ' kg' ELSE oi.weight_g::text || ' g' END
 		                 ELSE oi.quantity::text || ' x' END || ' ' || oi.name, ', ' ORDER BY oi.created_at, oi.id)
-		          FROM order_items oi WHERE oi.order_id = b.order_id AND oi.status = 'active'), ''),
+		          FROM pos.order_items oi WHERE oi.order_id = b.order_id AND oi.status = 'active'), ''),
 		       COALESCE(pm.cash,0), COALESCE(pm.online,0), b.grand_total,
 		       CASE $4 WHEN 'cash' THEN COALESCE(pm.cash,0) WHEN 'online' THEN COALESCE(pm.online,0) ELSE b.grand_total END,
 		       COALESCE((SELECT jsonb_agg(jsonb_build_object('method', p.method, 'amount', p.amount) ORDER BY p.created_at)
-		                 FROM payments p WHERE p.bill_id = b.id), '[]'::jsonb)
-		FROM bills b JOIN orders o ON o.id = b.order_id LEFT JOIN dining_tables t ON t.id = o.table_id
+		                 FROM pos.payments p WHERE p.bill_id = b.id), '[]'::jsonb)
+		FROM pos.bills b JOIN pos.orders o ON o.id = b.order_id LEFT JOIN catalog.dining_tables t ON t.id = o.table_id
 		LEFT JOIN pm ON pm.bill_id = b.id
 		WHERE`+billWhere+modeWhere+`ORDER BY b.paid_at, b.id LIMIT $5`, outlet, d.FromS(), d.ToS(), mode, limit)
 	if err != nil {

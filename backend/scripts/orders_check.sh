@@ -41,7 +41,7 @@ expect "owner enables QR ordering + UPI" 204 $OWNER PUT /outlet "$BODY"
 
 echo "== waiter takes an order: table first =="
 expect "send without table or type refused" 400 $WAITER POST /orders/send "{\"items\":[{\"item_id\":\"$I1\",\"qty\":1}]}"
-expect "unknown table refused" 404 $WAITER POST /orders/send "{\"table_id\":\"00000000-0000-0000-0000-000000000000\",\"items\":[{\"item_id\":\"$I1\",\"qty\":1}]}"
+expect "unknown table refused" 404 $WAITER POST /orders/send "{\"table_id\":\"999999999\",\"items\":[{\"item_id\":\"$I1\",\"qty\":1}]}"
 expect "qty 0 refused" 400 $WAITER POST /orders/send "{\"table_id\":\"$TA\",\"items\":[{\"item_id\":\"$I1\",\"qty\":0}]}"
 expect "waiter sends KOT #1" 201 $WAITER POST /orders/send "{\"table_id\":\"$TA\",\"items\":[{\"item_id\":\"$I1\",\"qty\":2,\"note\":\"less spicy\"},{\"item_id\":\"$I2\",\"qty\":1}]}"
 ORDER=$(jget id); has "order label is the table" "Table OT1"
@@ -144,7 +144,7 @@ expect "waiter sends a KOT to table 3 by mistake" 201 $WAITER POST /orders/send 
 CO=$(jget id); CK=$(node -e "const o=JSON.parse(require('fs').readFileSync('.oc_out','utf8'));console.log(o.kots[0].id)")
 expect "a reason is required" 400 $WAITER POST /kots/$CK/cancel '{"reason":""}'
 expect "the kitchen cannot cancel (not its job)" 403 $KITCHEN POST /kots/$CK/cancel '{"reason":"not allowed"}'
-expect "unknown KOT" 404 $WAITER POST /kots/00000000-0000-4000-8000-000000000000/cancel '{"reason":"does not exist"}'
+expect "unknown KOT" 404 $WAITER POST /kots/999999999/cancel '{"reason":"does not exist"}'
 expect "waiter cancels it (the kitchen has not started)" 200 $WAITER POST /kots/$CK/cancel '{"reason":"wrong table"}'
 node -e "const o=JSON.parse(require('fs').readFileSync('.oc_out','utf8'));process.exit(o.status==='cancelled'&&o.kots[0].status==='cancelled'&&o.kots[0].items.every(i=>i.status==='void')?0:1)" && ok "it was the only KOT: the order is cancelled and its items are removed" || bad "order not cancelled"
 call $WAITER GET /tables; node -e "const t=JSON.parse(require('fs').readFileSync('.oc_out','utf8'));process.exit(t.find(x=>x.name==='OT3').status==='free'?0:1)" && ok "the table is free again" || bad "table still busy"

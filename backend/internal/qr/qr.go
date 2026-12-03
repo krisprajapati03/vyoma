@@ -122,7 +122,7 @@ func randomPIN() string {
 
 type tableInfo struct {
 	TableID, TableName, OutletID, BrandID, OutletName string
-	QREnabled, AutoAccept                             bool
+	QREnabled, AutoAccept, ShowFoodType               bool
 	UPIID, TaxMode, PriceMode                         string
 }
 
@@ -133,10 +133,10 @@ func (h *Handler) tableByToken(r *http.Request, token string) (*tableInfo, error
 	t := &tableInfo{}
 	err := h.DB.QueryRow(r.Context(), `
 		SELECT t.id::text, t.name, o.id::text, o.brand_id::text, o.name, o.qr_enabled, o.qr_auto_accept,
-		       COALESCE(o.upi_id,''), o.tax_mode, o.price_mode
-		FROM dining_tables t JOIN outlets o ON o.id=t.outlet_id
+		       COALESCE(o.upi_id,''), o.tax_mode, o.price_mode, b.show_food_type
+		FROM catalog.dining_tables t JOIN core.outlets o ON o.id=t.outlet_id JOIN core.brands b ON b.id=o.brand_id
 		WHERE t.qr_token=$1 AND t.is_active AND o.status IN ('trial','active')`, token).
-		Scan(&t.TableID, &t.TableName, &t.OutletID, &t.BrandID, &t.OutletName, &t.QREnabled, &t.AutoAccept, &t.UPIID, &t.TaxMode, &t.PriceMode)
+		Scan(&t.TableID, &t.TableName, &t.OutletID, &t.BrandID, &t.OutletName, &t.QREnabled, &t.AutoAccept, &t.UPIID, &t.TaxMode, &t.PriceMode, &t.ShowFoodType)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, orders.UserErr(404, "this QR code is not valid")
 	}
@@ -201,8 +201,8 @@ func (h *Handler) menu(r *http.Request, brandID, outletID string) ([]menuCat, []
 func (h *Handler) menuBase(r *http.Request, brandID, outletID string) ([]menuCat, []menuItem, error) {
 	cats := []menuCat{}
 	rows, err := h.DB.Query(r.Context(), `
-		SELECT c.id::text, c.name FROM categories c WHERE c.brand_id::text=$1 AND c.is_active
-		  AND EXISTS (SELECT 1 FROM items i WHERE i.category_id=c.id AND i.is_active) ORDER BY c.sort_order, c.name`, brandID)
+		SELECT c.id::text, c.name FROM catalog.categories c WHERE c.brand_id=$1::bigint AND c.is_active
+		  AND EXISTS (SELECT 1 FROM catalog.items i WHERE i.category_id=c.id AND i.is_active) ORDER BY c.sort_order, c.name`, brandID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -218,9 +218,9 @@ func (h *Handler) menuBase(r *http.Request, brandID, outletID string) ([]menuCat
 	items := []menuItem{}
 	irows, err := h.DB.Query(r.Context(), `
 		SELECT i.id::text, i.category_id::text, i.name, COALESCE(i.description,''), i.food_type, COALESCE(oi.price, i.price), i.sold_by, ''||`+catalog.ImageURLExpr+`
-		FROM items i JOIN categories c ON c.id=i.category_id AND c.is_active
-		LEFT JOIN outlet_items oi ON oi.item_id=i.id AND oi.outlet_id::text=$2
-		WHERE i.brand_id::text=$1 AND i.is_active AND COALESCE(oi.is_available,true) ORDER BY i.sort_order, i.name`, brandID, outletID)
+		FROM catalog.items i JOIN catalog.categories c ON c.id=i.category_id AND c.is_active
+		LEFT JOIN catalog.outlet_items oi ON oi.item_id=i.id AND oi.outlet_id=$2::bigint
+		WHERE i.brand_id=$1::bigint AND i.is_active AND COALESCE(oi.is_available,true) ORDER BY i.sort_order, i.name`, brandID, outletID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -254,7 +254,7 @@ func (h *Handler) currentDevice(r *http.Request) (*device, error) {
 	err = h.DB.QueryRow(r.Context(), `
 		SELECT ds.id::text, ds.session_id::text, ds.status, ts.status, ts.table_id::text, ts.outlet_id::text, o.brand_id::text,
 		       ts.table_pin, ds.is_owner, ds.locked_until, ts.expires_at
-		FROM device_sessions ds JOIN table_sessions ts ON ts.id=ds.session_id JOIN outlets o ON o.id=ts.outlet_id
+		FROM qr.device_sessions ds JOIN qr.table_sessions ts ON ts.id=ds.session_id JOIN core.outlets o ON o.id=ts.outlet_id
 		WHERE ds.token_hash=$1`, auth.HashToken(ck.Value)).
 		Scan(&d.ID, &d.SessionID, &d.Status, &d.SessStatus, &d.TableID, &d.OutletID, &d.BrandID, &d.Pin, &d.IsOwner, &d.LockedUntil, &d.Expires)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -266,7 +266,7 @@ func (h *Handler) currentDevice(r *http.Request) (*device, error) {
 	if d.Status == "revoked" || d.SessStatus == "closed" || d.SessStatus == "rejected" || time.Now().After(d.Expires) {
 		return nil, nil
 	}
-	_, _ = h.DB.Exec(r.Context(), `UPDATE device_sessions SET last_seen_at=now() WHERE id::text=$1`, d.ID)
+	_, _ = h.DB.Exec(r.Context(), `UPDATE qr.device_sessions SET last_seen_at=now() WHERE id=$1::bigint`, d.ID)
 	return d, nil
 }
 
@@ -291,7 +291,7 @@ func (h *Handler) Info(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := map[string]any{"outlet": t.OutletName, "table": t.TableName, "ordering_enabled": t.QREnabled,
-		"taxes_extra": t.TaxMode == "regular_gst" && t.PriceMode == "exclusive"}
+		"taxes_extra": t.TaxMode == "regular_gst" && t.PriceMode == "exclusive", "show_food_type": t.ShowFoodType}
 	if t.QREnabled {
 		cats, items, groups, err := h.menu(r, t.BrandID, t.OutletID)
 		if err != nil {
@@ -348,14 +348,14 @@ func (h *Handler) Join(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(r.Context())
 	// lock the table row so two phones scanning at once cannot create two sessions
-	if _, err := tx.Exec(r.Context(), `SELECT 1 FROM dining_tables WHERE id::text=$1 FOR UPDATE`, t.TableID); err != nil {
+	if _, err := tx.Exec(r.Context(), `SELECT 1 FROM catalog.dining_tables WHERE id=$1::bigint FOR UPDATE`, t.TableID); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
-	_, _ = tx.Exec(r.Context(), `UPDATE table_sessions SET status='closed', closed_at=now() WHERE table_id::text=$1 AND status IN ('pending','active') AND expires_at < now()`, t.TableID)
+	_, _ = tx.Exec(r.Context(), `UPDATE qr.table_sessions SET status='closed', closed_at=now() WHERE table_id=$1::bigint AND status IN ('pending','active') AND expires_at < now()`, t.TableID)
 
 	var sessionID, sessStatus, pin string
-	err = tx.QueryRow(r.Context(), `SELECT id::text, status, table_pin FROM table_sessions WHERE table_id::text=$1 AND status IN ('pending','active')`, t.TableID).
+	err = tx.QueryRow(r.Context(), `SELECT id::text, status, table_pin FROM qr.table_sessions WHERE table_id=$1::bigint AND status IN ('pending','active')`, t.TableID).
 		Scan(&sessionID, &sessStatus, &pin)
 	isOwner := false
 	devStatus := "pending"
@@ -363,8 +363,8 @@ func (h *Handler) Join(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, pgx.ErrNoRows): // first guest: ask staff to approve
 		pin = randomPIN()
 		if err := tx.QueryRow(r.Context(), `
-			INSERT INTO table_sessions (outlet_id, table_id, table_pin, guest_name, expires_at)
-			VALUES ($1::uuid,$2::uuid,$3,NULLIF($4,''),$5) RETURNING id::text`,
+			INSERT INTO qr.table_sessions (outlet_id, table_id, table_pin, guest_name, expires_at)
+			VALUES ($1::bigint,$2::bigint,$3,NULLIF($4,''),$5) RETURNING id::text`,
 			t.OutletID, t.TableID, pin, in.GuestName, time.Now().Add(sessionLife)).Scan(&sessionID); err != nil {
 			httpx.Fail(w, err)
 			return
@@ -396,8 +396,8 @@ func (h *Handler) Join(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := tx.Exec(r.Context(), `
-		INSERT INTO device_sessions (session_id, token_hash, ip, user_agent, status, is_owner, guest_name)
-		VALUES ($1::uuid,$2,$3,left($4,200),$5,$6,NULLIF($7,''))`, sessionID, hash, ip(r), r.UserAgent(), devStatus, isOwner, in.GuestName); err != nil {
+		INSERT INTO qr.device_sessions (session_id, token_hash, ip, user_agent, status, is_owner, guest_name)
+		VALUES ($1::bigint,$2,$3,left($4,200),$5,$6,NULLIF($7,''))`, sessionID, hash, ip(r), r.UserAgent(), devStatus, isOwner, in.GuestName); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -436,14 +436,14 @@ func (h *Handler) State(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var outlet, table, upi string
-	_ = h.DB.QueryRow(r.Context(), `SELECT o.name, t.name, COALESCE(o.upi_id,'') FROM dining_tables t JOIN outlets o ON o.id=t.outlet_id WHERE t.id::text=$1`, d.TableID).Scan(&outlet, &table, &upi)
+	_ = h.DB.QueryRow(r.Context(), `SELECT o.name, t.name, COALESCE(o.upi_id,'') FROM catalog.dining_tables t JOIN core.outlets o ON o.id=t.outlet_id WHERE t.id=$1::bigint`, d.TableID).Scan(&outlet, &table, &upi)
 	resp := map[string]any{"state": d.SessStatus, "device": d.Status, "is_owner": d.IsOwner, "outlet": outlet, "table": table}
 	if d.SessStatus == "active" && d.Status == "active" {
 		if d.IsOwner {
 			resp["table_pin"] = d.Pin // the first guest shares this with friends
 		}
 		var orderID string
-		err := h.DB.QueryRow(r.Context(), `SELECT id::text FROM orders WHERE table_id::text=$1 AND status IN ('open','billed') ORDER BY created_at LIMIT 1`, d.TableID).Scan(&orderID)
+		err := h.DB.QueryRow(r.Context(), `SELECT id::text FROM pos.orders WHERE table_id=$1::bigint AND status IN ('open','billed') ORDER BY created_at LIMIT 1`, d.TableID).Scan(&orderID)
 		if err == nil {
 			ov, err := orders.LoadOrder(r.Context(), h.DB, d.OutletID, orderID)
 			if err != nil {
@@ -533,7 +533,7 @@ func (h *Handler) PlaceOrder(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var autoAccept bool
-	if err := h.DB.QueryRow(r.Context(), `SELECT qr_auto_accept AND qr_enabled FROM outlets WHERE id::text=$1`, d.OutletID).Scan(&autoAccept); err != nil {
+	if err := h.DB.QueryRow(r.Context(), `SELECT qr_auto_accept AND qr_enabled FROM core.outlets WHERE id=$1::bigint`, d.OutletID).Scan(&autoAccept); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -549,7 +549,7 @@ func (h *Handler) PlaceOrder(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(r.Context())
 	var pending int
-	if err := tx.QueryRow(r.Context(), `SELECT count(*) FROM kots k JOIN orders o ON o.id=k.order_id WHERE o.table_id::text=$1 AND k.status='pending_approval'`, d.TableID).Scan(&pending); err != nil {
+	if err := tx.QueryRow(r.Context(), `SELECT count(*) FROM pos.kots k JOIN pos.orders o ON o.id=k.order_id WHERE o.table_id=$1::bigint AND k.status='pending_approval'`, d.TableID).Scan(&pending); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -598,7 +598,7 @@ func (h *Handler) RequestBill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var orderID string
-	err = h.DB.QueryRow(r.Context(), `SELECT id::text FROM orders WHERE table_id::text=$1 AND status IN ('open','billed') ORDER BY created_at LIMIT 1`, d.TableID).Scan(&orderID)
+	err = h.DB.QueryRow(r.Context(), `SELECT id::text FROM pos.orders WHERE table_id=$1::bigint AND status IN ('open','billed') ORDER BY created_at LIMIT 1`, d.TableID).Scan(&orderID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		httpx.Error(w, http.StatusConflict, "you have not ordered anything yet")
 		return
@@ -630,9 +630,9 @@ type sessionRow struct {
 func (h *Handler) Sessions(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.DB.Query(r.Context(), `
 		SELECT s.id::text, s.table_id::text, t.name, s.status, COALESCE(s.guest_name,''), s.table_pin,
-		       (SELECT count(*) FROM device_sessions d WHERE d.session_id=s.id AND d.status='active'), s.opened_at
-		FROM table_sessions s JOIN dining_tables t ON t.id=s.table_id
-		WHERE s.outlet_id::text=$1 AND s.status IN ('pending','active') AND s.expires_at > now() ORDER BY s.opened_at`, auth.OutletID(r.Context()))
+		       (SELECT count(*) FROM qr.device_sessions d WHERE d.session_id=s.id AND d.status='active'), s.opened_at
+		FROM qr.table_sessions s JOIN catalog.dining_tables t ON t.id=s.table_id
+		WHERE s.outlet_id=$1::bigint AND s.status IN ('pending','active') AND s.expires_at > now() ORDER BY s.opened_at`, auth.OutletID(r.Context()))
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -668,8 +668,8 @@ func (h *Handler) decide(w http.ResponseWriter, r *http.Request, approve bool) {
 	defer tx.Rollback(r.Context())
 	var tableID, tname string
 	err = tx.QueryRow(r.Context(), `
-		SELECT s.table_id::text, t.name FROM table_sessions s JOIN dining_tables t ON t.id=s.table_id
-		WHERE s.id::text=$1 AND s.outlet_id::text=$2 AND s.status='pending' FOR UPDATE OF s`, id, outlet).Scan(&tableID, &tname)
+		SELECT s.table_id::text, t.name FROM qr.table_sessions s JOIN catalog.dining_tables t ON t.id=s.table_id
+		WHERE s.id=$1::bigint AND s.outlet_id=$2::bigint AND s.status='pending' FOR UPDATE OF s`, id, outlet).Scan(&tableID, &tname)
 	if errors.Is(err, pgx.ErrNoRows) {
 		httpx.Error(w, http.StatusConflict, "this request was already handled")
 		return
@@ -678,17 +678,17 @@ func (h *Handler) decide(w http.ResponseWriter, r *http.Request, approve bool) {
 		return
 	}
 	if approve {
-		_, err = tx.Exec(r.Context(), `UPDATE table_sessions SET status='active', approved_by=$2::uuid WHERE id::text=$1`, id, c.Subject)
+		_, err = tx.Exec(r.Context(), `UPDATE qr.table_sessions SET status='active', approved_by=$2::bigint WHERE id=$1::bigint`, id, c.Subject)
 		if err == nil {
-			_, err = tx.Exec(r.Context(), `UPDATE device_sessions SET status='active' WHERE session_id::text=$1 AND status='pending'`, id)
+			_, err = tx.Exec(r.Context(), `UPDATE qr.device_sessions SET status='active' WHERE session_id=$1::bigint AND status='pending'`, id)
 		}
 		if err == nil {
-			_, err = tx.Exec(r.Context(), `UPDATE dining_tables SET status='occupied' WHERE id::text=$1 AND status='free'`, tableID)
+			_, err = tx.Exec(r.Context(), `UPDATE catalog.dining_tables SET status='occupied' WHERE id=$1::bigint AND status='free'`, tableID)
 		}
 	} else {
-		_, err = tx.Exec(r.Context(), `UPDATE table_sessions SET status='rejected', closed_at=now() WHERE id::text=$1`, id)
+		_, err = tx.Exec(r.Context(), `UPDATE qr.table_sessions SET status='rejected', closed_at=now() WHERE id=$1::bigint`, id)
 		if err == nil {
-			_, err = tx.Exec(r.Context(), `UPDATE device_sessions SET status='revoked' WHERE session_id::text=$1`, id)
+			_, err = tx.Exec(r.Context(), `UPDATE qr.device_sessions SET status='revoked' WHERE session_id=$1::bigint`, id)
 		}
 	}
 	if err != nil {
@@ -699,7 +699,7 @@ func (h *Handler) decide(w http.ResponseWriter, r *http.Request, approve bool) {
 	if approve {
 		act = "qr.session_approved"
 	}
-	_, _ = tx.Exec(r.Context(), `INSERT INTO audit_logs (brand_id, outlet_id, user_id, action, entity, entity_id) VALUES ($1::uuid,$2::uuid,$3::uuid,$4,'table_session',$5)`, c.BrandID, outlet, c.Subject, act, id)
+	_, _ = tx.Exec(r.Context(), `INSERT INTO core.audit_logs (brand_id, outlet_id, user_id, action, entity, entity_id) VALUES ($1::bigint,$2::bigint,$3::bigint,$4,'table_session',$5)`, c.BrandID, outlet, c.Subject, act, id)
 	if err := tx.Commit(r.Context()); err != nil {
 		httpx.Fail(w, err)
 		return
@@ -721,8 +721,8 @@ func (h *Handler) Close(w http.ResponseWriter, r *http.Request) {
 	outlet := auth.OutletID(r.Context())
 	var tableID string
 	err := h.DB.QueryRow(r.Context(), `
-		UPDATE table_sessions SET status='closed', closed_at=now()
-		WHERE id::text=$1 AND outlet_id::text=$2 AND status IN ('pending','active') RETURNING table_id::text`, id, outlet).Scan(&tableID)
+		UPDATE qr.table_sessions SET status='closed', closed_at=now()
+		WHERE id=$1::bigint AND outlet_id=$2::bigint AND status IN ('pending','active') RETURNING table_id::text`, id, outlet).Scan(&tableID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		httpx.Error(w, http.StatusNotFound, "session not found or already closed")
 		return
@@ -730,9 +730,9 @@ func (h *Handler) Close(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, err)
 		return
 	}
-	_, _ = h.DB.Exec(r.Context(), `UPDATE device_sessions SET status='revoked' WHERE session_id::text=$1`, id)
-	_, _ = h.DB.Exec(r.Context(), `UPDATE dining_tables SET status='free' WHERE id::text=$1 AND status='occupied'
-		AND NOT EXISTS (SELECT 1 FROM orders WHERE table_id=dining_tables.id AND status IN ('open','billed'))`, tableID)
+	_, _ = h.DB.Exec(r.Context(), `UPDATE qr.device_sessions SET status='revoked' WHERE session_id=$1::bigint`, id)
+	_, _ = h.DB.Exec(r.Context(), `UPDATE catalog.dining_tables SET status='free' WHERE id=$1::bigint AND status='occupied'
+		AND NOT EXISTS (SELECT 1 FROM pos.orders WHERE table_id=dining_tables.id AND status IN ('open','billed'))`, tableID)
 	h.N.Event(outlet, []string{"cashier", "waiter"}, "table.updated", map[string]any{"table_id": tableID})
 	h.N.Event(outlet, []string{"cashier", "waiter"}, "qr.updated", map[string]any{"session_id": id})
 	w.WriteHeader(http.StatusNoContent)

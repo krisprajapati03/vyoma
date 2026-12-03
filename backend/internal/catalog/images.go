@@ -14,7 +14,7 @@ import (
 // A Cloudinary photo has its own address; a photo kept in the database is served by PublicItemImage.
 // The ?v= part changes when the picture changes, so phones keep the old one cached only until then.
 const ImageURLExpr = `COALESCE((SELECT COALESCE(im.url, '/api/public/items/' || i.id::text || '/image?v=' || extract(epoch FROM im.updated_at)::bigint::text)
-	FROM item_images im WHERE im.item_id = i.id), '')`
+	FROM catalog.item_images im WHERE im.item_id = i.id), '')`
 
 const maxImageBytes = 600 * 1024
 
@@ -43,7 +43,7 @@ func (h *Handler) SetItemImage(w http.ResponseWriter, r *http.Request) {
 
 	var brandName string
 	err := h.DB.QueryRow(r.Context(),
-		`SELECT b.name FROM items i JOIN brands b ON b.id=i.brand_id WHERE i.id=$1::uuid AND i.brand_id::text=$2`, id, brandID(r)).Scan(&brandName)
+		`SELECT b.name FROM catalog.items i JOIN core.brands b ON b.id=i.brand_id WHERE i.id=$1::bigint AND i.brand_id=$2::bigint`, id, brandID(r)).Scan(&brandName)
 	if err == pgx.ErrNoRows {
 		httpx.Error(w, http.StatusNotFound, "not found")
 		return
@@ -62,7 +62,7 @@ func (h *Handler) SetItemImage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if _, err := h.DB.Exec(r.Context(), `
-			INSERT INTO item_images (item_id, url, public_id) VALUES ($1::uuid, $2, $3)
+			INSERT INTO catalog.item_images (item_id, url, public_id) VALUES ($1::bigint, $2, $3)
 			ON CONFLICT (item_id) DO UPDATE SET url=EXCLUDED.url, public_id=EXCLUDED.public_id, data=NULL, content_type=NULL, updated_at=now()`,
 			id, up.URL, up.PublicID); err != nil {
 			httpx.Fail(w, err)
@@ -74,7 +74,7 @@ func (h *Handler) SetItemImage(w http.ResponseWriter, r *http.Request) {
 
 	// Local development (no Cloudinary keys): keep the picture in the database.
 	if _, err := h.DB.Exec(r.Context(), `
-		INSERT INTO item_images (item_id, content_type, data) VALUES ($1::uuid, $2, $3)
+		INSERT INTO catalog.item_images (item_id, content_type, data) VALUES ($1::bigint, $2, $3)
 		ON CONFLICT (item_id) DO UPDATE SET content_type=EXCLUDED.content_type, data=EXCLUDED.data, url=NULL, public_id=NULL, updated_at=now()`,
 		id, ct, in.Data); err != nil {
 		httpx.Fail(w, err)
@@ -90,7 +90,7 @@ func (h *Handler) DeleteItemImage(w http.ResponseWriter, r *http.Request) {
 	}
 	var publicID *string
 	err := h.DB.QueryRow(r.Context(), `
-		DELETE FROM item_images WHERE item_id=$1::uuid AND item_id IN (SELECT id FROM items WHERE brand_id::text=$2) RETURNING public_id`,
+		DELETE FROM catalog.item_images WHERE item_id=$1::bigint AND item_id IN (SELECT id FROM catalog.items WHERE brand_id=$2::bigint) RETURNING public_id`,
 		id, brandID(r)).Scan(&publicID)
 	if err != nil && err != pgx.ErrNoRows {
 		httpx.Fail(w, err)
@@ -116,8 +116,8 @@ func (h *Handler) PublicItemImage(w http.ResponseWriter, r *http.Request) {
 	var ct string
 	var data []byte
 	err := h.DB.QueryRow(r.Context(), `
-		SELECT im.content_type, im.data FROM item_images im JOIN items i ON i.id=im.item_id
-		WHERE im.item_id=$1::uuid AND i.is_active AND im.data IS NOT NULL`, id).Scan(&ct, &data)
+		SELECT im.content_type, im.data FROM catalog.item_images im JOIN catalog.items i ON i.id=im.item_id
+		WHERE im.item_id=$1::bigint AND i.is_active AND im.data IS NOT NULL`, id).Scan(&ct, &data)
 	if err == pgx.ErrNoRows {
 		http.NotFound(w, r)
 		return

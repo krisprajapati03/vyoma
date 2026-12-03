@@ -90,7 +90,7 @@ const curSub = `LEFT JOIN LATERAL (
 	SELECT s.id, s.plan_id, s.billing_cycle, s.starts_at, s.ends_at, s.status AS raw_status, ` + effStatus + ` AS eff, s.extra_users,
 	       p.name AS plan_name, p.code AS plan_code, p.price_monthly, p.price_yearly, p.max_outlets, p.max_users,
 	       p.extra_user_monthly, p.extra_user_yearly
-	FROM subscriptions s JOIN plans p ON p.id=s.plan_id
+	FROM crm.subscriptions s JOIN crm.plans p ON p.id=s.plan_id
 	WHERE s.brand_id=b.id ORDER BY (s.status<>'cancelled') DESC, s.created_at DESC LIMIT 1) cs ON true`
 
 // addCycle adds one billing cycle to a time.

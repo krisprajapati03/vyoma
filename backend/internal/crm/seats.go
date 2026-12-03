@@ -61,8 +61,8 @@ func (h *Handler) SetExtraUsers(w http.ResponseWriter, r *http.Request) {
 	var each int64
 	if err := tx.QueryRow(ctx, `
 		SELECT p.name, p.max_users, CASE WHEN $2='yearly' THEN p.extra_user_yearly ELSE p.extra_user_monthly END,
-		       (SELECT count(*) FROM users u WHERE u.brand_id::text=$3 AND u.is_active)
-		FROM plans p WHERE p.id::text=$1`, s.PlanID, s.Cycle, s.BrandID).Scan(&planName, &maxU, &each, &users); err != nil {
+		       (SELECT count(*) FROM core.users u WHERE u.brand_id=$3::bigint AND u.is_active)
+		FROM crm.plans p WHERE p.id=$1::bigint`, s.PlanID, s.Cycle, s.BrandID).Scan(&planName, &maxU, &each, &users); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -111,7 +111,7 @@ func (h *Handler) SetExtraUsers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, err := tx.Exec(ctx, `UPDATE subscriptions SET extra_users=$2 WHERE id::text=$1`, id, want); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE crm.subscriptions SET extra_users=$2 WHERE id=$1::bigint`, id, want); err != nil {
 		httpx.Fail(w, err)
 		return
 	}

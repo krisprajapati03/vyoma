@@ -73,7 +73,7 @@ expect "waiter preview (no disc)" 200 $WAITER POST /bills/preview "{\"items\":[{
 expect "waiter cannot discount" 403 $WAITER  POST /bills/preview "{\"items\":[{\"item_id\":\"$ITEM\",\"qty\":1}],\"discount_type\":\"percent\",\"discount_value\":1000}"
 expect "cashier may discount"   200 $CASHIER POST /bills/preview "{\"items\":[{\"item_id\":\"$ITEM\",\"qty\":1}],\"discount_type\":\"percent\",\"discount_value\":1000}"
 expect "tampered qty rejected"  400 $CASHIER POST /bills/preview "{\"items\":[{\"item_id\":\"$ITEM\",\"qty\":0}]}"
-expect "unknown item rejected"  400 $CASHIER POST /bills/preview '{"items":[{"item_id":"00000000-0000-0000-0000-000000000000","qty":1}]}'
+expect "unknown item rejected"  400 $CASHIER POST /bills/preview '{"items":[{"item_id":"999999999","qty":1}]}'
 
 echo "== staff: fixed roles, who may give which =="
 expect "owner lists users"      200 $OWNER   GET /users
@@ -100,7 +100,7 @@ sleep 0.2
 expect "disabled waiter rejected" 401 $NEWTOK GET /tables
 
 echo "== outlet isolation =="
-got=$(curl -s -o /dev/null -w "%{http_code}" $B/api/tables -H "Authorization: Bearer $WAITER" -H "X-Outlet-ID: 00000000-0000-0000-0000-000000000000")
+got=$(curl -s -o /dev/null -w "%{http_code}" $B/api/tables -H "Authorization: Bearer $WAITER" -H "X-Outlet-ID: 999999999")
 check_code "foreign outlet blocked" 403 "$got"
 
 echo

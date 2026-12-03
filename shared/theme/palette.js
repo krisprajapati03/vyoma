@@ -43,6 +43,10 @@ export const palette = {
     tableKot: '#fde68a',        // KOT sent, kitchen is cooking (yellow)
     tableAttention: '#fed7aa',  // a KOT is ready to serve / a QR order is waiting (orange)
     tablePrinted: '#bbf7d0',    // bill printed or requested (green)
+    // VEG / NON-VEG MARKS ONLY (FSSAI food marks on the menus): green veg, red non-veg, amber egg
+    vegMark: '#0f8a3c',
+    nonVegMark: '#d32f2f',
+    eggMark: '#d97706',
     // thermal bill preview is always black on white (it is paper)
     paper: '#ffffff',
     paperInk: '#000000',
@@ -74,6 +78,9 @@ export const palette = {
     tableKot: '#5b4a10',
     tableAttention: '#7c3a12',
     tablePrinted: '#14532d',
+    vegMark: '#22c55e',
+    nonVegMark: '#ef4444',
+    eggMark: '#f59e0b',
     paper: '#ffffff',
     paperInk: '#000000',
     shadow: 'rgba(0, 0, 0, 0.5)',

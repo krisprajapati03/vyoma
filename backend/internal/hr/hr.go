@@ -56,8 +56,8 @@ func isDup(err error) bool {
 func audit(ctx context.Context, db *pgxpool.Pool, action, entity, entityID string, meta any) {
 	c := auth.FromContext(ctx)
 	b, _ := json.Marshal(meta)
-	_, _ = db.Exec(ctx, `INSERT INTO audit_logs (brand_id, outlet_id, user_id, action, entity, entity_id, meta)
-		VALUES (NULLIF($1,'')::uuid, $2::uuid, NULLIF($3,'')::uuid, $4, $5, $6, $7::jsonb)`,
+	_, _ = db.Exec(ctx, `INSERT INTO core.audit_logs (brand_id, outlet_id, user_id, action, entity, entity_id, meta)
+		VALUES (NULLIF($1,'')::bigint, $2::bigint, NULLIF($3,'')::bigint, $4, $5, $6, $7::jsonb)`,
 		c.BrandID, auth.OutletID(ctx), c.Subject, action, entity, entityID, string(b))
 }
 
@@ -66,6 +66,6 @@ func bad(w http.ResponseWriter, msg string) { httpx.Error(w, http.StatusBadReque
 // employeeExists checks the employee belongs to the caller's outlet.
 func (h *Handler) employeeExists(ctx context.Context, id string) bool {
 	var n int
-	err := h.DB.QueryRow(ctx, `SELECT count(*) FROM employees WHERE id=$1::uuid AND outlet_id::text=$2`, id, auth.OutletID(ctx)).Scan(&n)
+	err := h.DB.QueryRow(ctx, `SELECT count(*) FROM hr.employees WHERE id=$1::bigint AND outlet_id=$2::bigint`, id, auth.OutletID(ctx)).Scan(&n)
 	return err == nil && n > 0
 }

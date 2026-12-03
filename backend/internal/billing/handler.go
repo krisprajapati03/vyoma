@@ -65,7 +65,7 @@ func (h *Handler) Preview(w http.ResponseWriter, r *http.Request) {
 
 	ids := make([]string, 0, len(in.Items))
 	for _, it := range in.Items {
-		if !httpx.IsUUID(it.ItemID) || it.Qty < 1 || it.Qty > 99 {
+		if !httpx.IsID(it.ItemID) || it.Qty < 1 || it.Qty > 99 {
 			httpx.Error(w, http.StatusBadRequest, "invalid item or quantity")
 			return
 		}
@@ -78,7 +78,7 @@ func (h *Handler) Preview(w http.ResponseWriter, r *http.Request) {
 		rate, sc           int
 	}
 	if err := h.DB.QueryRow(r.Context(),
-		`SELECT tax_mode, price_mode, gst_rate_bp, service_charge_bp FROM outlets WHERE id::text=$1`, outletID).
+		`SELECT tax_mode, price_mode, gst_rate_bp, service_charge_bp FROM core.outlets WHERE id=$1::bigint`, outletID).
 		Scan(&set.taxMode, &set.priceMode, &set.rate, &set.sc); err != nil {
 		httpx.Fail(w, err)
 		return
@@ -92,8 +92,8 @@ func (h *Handler) Preview(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, err := h.DB.Query(r.Context(), `
 		SELECT i.id::text, i.name, COALESCE(oi.price, i.price), i.outside_gst, COALESCE(oi.is_available, true)
-		FROM items i LEFT JOIN outlet_items oi ON oi.item_id=i.id AND oi.outlet_id::text=$3
-		WHERE i.id::text = ANY($1) AND i.brand_id::text=$2 AND i.is_active`, ids, c.BrandID, outletID)
+		FROM catalog.items i LEFT JOIN catalog.outlet_items oi ON oi.item_id=i.id AND oi.outlet_id=$3::bigint
+		WHERE i.id::text = ANY($1) AND i.brand_id=$2::bigint AND i.is_active`, ids, c.BrandID, outletID)
 	if err != nil {
 		httpx.Fail(w, err)
 		return

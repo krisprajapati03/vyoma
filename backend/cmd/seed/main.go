@@ -51,32 +51,32 @@ func main() {
 		}
 	}
 
-	_, err = tx.Exec(ctx, `INSERT INTO crm_users (name,email,password_hash,role) VALUES ('Super Admin',$1,$2,'super_admin')
+	_, err = tx.Exec(ctx, `INSERT INTO crm.users (name,email,password_hash,role) VALUES ('Super Admin',$1,$2,'super_admin')
 		ON CONFLICT (email) DO NOTHING`, crmEmail, crmHash)
 	must(err)
 
 	var brandID string
-	err = tx.QueryRow(ctx, `SELECT id::text FROM brands WHERE name='Demo Cafe'`).Scan(&brandID)
+	err = tx.QueryRow(ctx, `SELECT id::text FROM core.brands WHERE name='Demo Cafe'`).Scan(&brandID)
 	if err != nil {
-		must(tx.QueryRow(ctx, `INSERT INTO brands (name, owner_name, phone) VALUES ('Demo Cafe','Demo Owner','9999999999') RETURNING id::text`).Scan(&brandID))
+		must(tx.QueryRow(ctx, `INSERT INTO core.brands (name, owner_name, phone) VALUES ('Demo Cafe','Demo Owner','9999999999') RETURNING id::text`).Scan(&brandID))
 	}
 
 	var outletID string
-	err = tx.QueryRow(ctx, `SELECT id::text FROM outlets WHERE brand_id=$1::uuid AND code='MAIN'`, brandID).Scan(&outletID)
+	err = tx.QueryRow(ctx, `SELECT id::text FROM core.outlets WHERE brand_id=$1::bigint AND code='MAIN'`, brandID).Scan(&outletID)
 	if err != nil {
-		must(tx.QueryRow(ctx, `INSERT INTO outlets (brand_id, code, name, city, state_code, status, qr_enabled)
-			VALUES ($1::uuid,'MAIN','Demo Cafe - Main','Mumbai','27','active',true) RETURNING id::text`, brandID).Scan(&outletID))
+		must(tx.QueryRow(ctx, `INSERT INTO core.outlets (brand_id, code, name, city, state_code, status, qr_enabled)
+			VALUES ($1::bigint,'MAIN','Demo Cafe - Main','Mumbai','27','active',true) RETURNING id::text`, brandID).Scan(&outletID))
 	}
 
 	var userID string
-	err = tx.QueryRow(ctx, `SELECT id::text FROM users WHERE lower(email)=$1`, ownerEmail).Scan(&userID)
+	err = tx.QueryRow(ctx, `SELECT id::text FROM core.users WHERE lower(email)=$1`, ownerEmail).Scan(&userID)
 	if err != nil {
 		must(tx.QueryRow(ctx, `
-			INSERT INTO users (brand_id, name, email, password_hash, role_id)
-			SELECT $1::uuid, 'Demo Owner', $2, $3, r.id FROM roles r WHERE r.brand_id IS NULL AND r.code='owner'
+			INSERT INTO core.users (brand_id, name, email, password_hash, role_id)
+			SELECT $1::bigint, 'Demo Owner', $2, $3, r.id FROM core.roles r WHERE r.code='owner'
 			RETURNING id::text`, brandID, ownerEmail, ownerHash).Scan(&userID))
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO user_outlets (user_id, outlet_id) VALUES ($1::uuid,$2::uuid) ON CONFLICT DO NOTHING`, userID, outletID)
+	_, err = tx.Exec(ctx, `INSERT INTO core.user_outlets (user_id, outlet_id) VALUES ($1::bigint,$2::bigint) ON CONFLICT DO NOTHING`, userID, outletID)
 	must(err)
 
 	// one demo user per role so every panel can be tried (password = Role@12345, staff also get PIN 1234)
@@ -89,14 +89,14 @@ func main() {
 		h, _ := auth.HashPassword(d.pass)
 		pin, _ := auth.HashPassword("1234")
 		var uid string
-		err := tx.QueryRow(ctx, `SELECT id::text FROM users WHERE lower(email)=$1`, d.email).Scan(&uid)
+		err := tx.QueryRow(ctx, `SELECT id::text FROM core.users WHERE lower(email)=$1`, d.email).Scan(&uid)
 		if err != nil {
 			must(tx.QueryRow(ctx, `
-				INSERT INTO users (brand_id, name, email, password_hash, pin_hash, role_id)
-				SELECT $1::uuid, $2, $3, $4, $5, r.id FROM roles r WHERE r.brand_id IS NULL AND r.code=$6
+				INSERT INTO core.users (brand_id, name, email, password_hash, pin_hash, role_id)
+				SELECT $1::bigint, $2, $3, $4, $5, r.id FROM core.roles r WHERE r.code=$6
 				RETURNING id::text`, brandID, d.name, d.email, h, pin, d.role).Scan(&uid))
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO user_outlets (user_id, outlet_id) VALUES ($1::uuid,$2::uuid) ON CONFLICT DO NOTHING`, uid, outletID)
+		_, err = tx.Exec(ctx, `INSERT INTO core.user_outlets (user_id, outlet_id) VALUES ($1::bigint,$2::bigint) ON CONFLICT DO NOTHING`, uid, outletID)
 		must(err)
 	}
 

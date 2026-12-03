@@ -51,9 +51,10 @@ The apps are SEPARATE: separate code, separate login, separate session, separate
 
 - One package per module: `type Handler struct{ DB *pgxpool.Pool }`, `func New(db) *Handler`, methods are handlers.
 - JSON helpers in `internal/httpx`: `httpx.JSON`, `httpx.Error`, `httpx.Fail(w, err)` (maps DB errors),
-  `httpx.Decode` (rejects unknown fields), `httpx.ID(w, r, "id")` (validated UUID path param), `httpx.IsUUID`.
-- Queries use `$1::uuid` casts and compare `id::text` to strings, like the existing code. Use transactions for
-  multi-row writes.
+  `httpx.Decode` (rejects unknown fields), `httpx.ID(w, r, "id")` (validated id path param), `httpx.IsID`.
+- Ids are bigint in the database but travel as strings in the API ("12"). Select them with `id::text`, and compare with
+  `id=$1::bigint` (never `id::text=$1`: that cannot use the index). Always write the schema in a query: `pos.orders`,
+  never `orders`. Use transactions for multi-row writes.
 - Routes are registered in `cmd/server/routes_<module>.go` inside the register function you own. The router you get is
   already authenticated and (for outlet modules) outlet-scoped. Example:
   `r.With(auth.Perm("inventory.manage")).Get("/stock/materials", h.ListMaterials)`
@@ -86,11 +87,17 @@ The apps are SEPARATE: separate code, separate login, separate session, separate
   cd backend && go run ./cmd/seed && go run ./cmd/server        # migrations apply automatically
   ```
   (Go is at `C:\Program Files\Go\bin`; add it to PATH in Git Bash: `export PATH="/c/Program Files/Go/bin:$PATH"`.)
+- Database layout: one schema per module (core, crm, catalog, pos, qr, notify, inventory, finance, hr, loyalty), nothing
+  in `public`. A new module gets its own schema. Table names are short because the schema already says the module:
+  `pos.orders`, `inventory.materials`, `crm.invoices`.
 - Migrations: only create files inside the number range you were given (`NNNNNN_name.up.sql` + `.down.sql`).
-  Tables must carry `outlet_id uuid NOT NULL REFERENCES outlets(id)` when they are per-outlet, use `uuid` ids
-  (`gen_random_uuid()`), `timestamptz`, `bigint` paise, and `created_at/updated_at` (there is a `set_updated_at()` trigger function).
-- Existing tables you may read (see `backend/migrations/000001..5`): brands, outlets, users, user_outlets, roles,
-  categories, items, areas, dining_tables, orders, order_items, kots, bills, payments, shifts, notifications ...
+  Ids are `bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY` (never uuid). A per-outlet table carries
+  `outlet_id bigint NOT NULL REFERENCES core.outlets(id)`. Also use `timestamptz`, `bigint` paise, `created_at/updated_at`
+  (trigger function `core.set_updated_at()`). Anything shown in a public link needs its own long random token column,
+  because ids are guessable (1, 2, 3): see `catalog.dining_tables.qr_token` and `pos.bills.share_token`.
+- Existing tables you may read (see `backend/migrations/`): core.brands, core.outlets, core.users, core.user_outlets, core.roles,
+  catalog.categories, catalog.items, catalog.areas, catalog.dining_tables, pos.orders, pos.order_items, pos.kots,
+  pos.bills, pos.payments, pos.shifts, notify.notifications ...
   Do not alter them; ask the integrator in your report if you need a change.
 - Business dates are India time: use `AT TIME ZONE 'Asia/Kolkata'` when grouping by day.
 
@@ -106,7 +113,7 @@ The apps are SEPARATE: separate code, separate login, separate session, separate
 | CRM super admin | admin@crm.local | Admin@12345 | /api/crm/auth/login |
 
 Login: `POST /api/auth/login {"email","password","app":"admin"|"pos"}` returns `access_token`. Send
-`Authorization: Bearer <token>` and `X-Outlet-ID: <outlet uuid>` (the id is in `GET /api/me` -> outlets[0].id).
+`Authorization: Bearer <token>` and `X-Outlet-ID: <outlet id>` (the id is in `GET /api/me` -> outlets[0].id).
 
 ## Frontend conventions
 

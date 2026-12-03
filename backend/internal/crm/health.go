@@ -29,15 +29,15 @@ type brandProgress struct {
 func (h *Handler) progressOf(ctx context.Context, brandID string) ([]brandProgress, error) {
 	rows, err := h.DB.Query(ctx, `
 		SELECT b.id::text, b.name, COALESCE(cs.eff,'none'), cs.ends_at, b.created_at,
-		       EXISTS (SELECT 1 FROM users u JOIN roles r ON r.id=u.role_id
+		       EXISTS (SELECT 1 FROM core.users u JOIN core.roles r ON r.id=u.role_id
 		               WHERE u.brand_id=b.id AND r.code='owner' AND u.last_login_at IS NOT NULL),
-		       (SELECT count(*) FROM items i WHERE i.brand_id=b.id AND i.is_active),
-		       (SELECT count(*) FROM dining_tables t JOIN outlets o ON o.id=t.outlet_id WHERE o.brand_id=b.id AND t.is_active),
-		       (SELECT count(*) FROM users u JOIN roles r ON r.id=u.role_id
+		       (SELECT count(*) FROM catalog.items i WHERE i.brand_id=b.id AND i.is_active),
+		       (SELECT count(*) FROM catalog.dining_tables t JOIN core.outlets o ON o.id=t.outlet_id WHERE o.brand_id=b.id AND t.is_active),
+		       (SELECT count(*) FROM core.users u JOIN core.roles r ON r.id=u.role_id
 		               WHERE u.brand_id=b.id AND u.is_active AND r.code<>'owner'),
-		       (SELECT count(*) FROM orders od JOIN outlets o ON o.id=od.outlet_id WHERE o.brand_id=b.id AND od.status='paid'),
-		       (SELECT max(od.created_at) FROM orders od JOIN outlets o ON o.id=od.outlet_id WHERE o.brand_id=b.id)
-		FROM brands b `+curSub+`
+		       (SELECT count(*) FROM pos.orders od JOIN core.outlets o ON o.id=od.outlet_id WHERE o.brand_id=b.id AND od.status='paid'),
+		       (SELECT max(od.created_at) FROM pos.orders od JOIN core.outlets o ON o.id=od.outlet_id WHERE o.brand_id=b.id)
+		FROM core.brands b `+curSub+`
 		WHERE ($1='' OR b.id::text=$1)
 		ORDER BY b.created_at DESC`, brandID)
 	if err != nil {
@@ -133,10 +133,10 @@ func (h *Handler) BrandActivation(w http.ResponseWriter, r *http.Request) {
 	}
 	var orders7 int
 	_ = h.DB.QueryRow(r.Context(), `
-		SELECT count(*) FROM orders od JOIN outlets o ON o.id=od.outlet_id
-		WHERE o.brand_id::text=$1 AND od.status='paid' AND od.created_at > now() - interval '7 days'`, id).Scan(&orders7)
+		SELECT count(*) FROM pos.orders od JOIN core.outlets o ON o.id=od.outlet_id
+		WHERE o.brand_id=$1::bigint AND od.status='paid' AND od.created_at > now() - interval '7 days'`, id).Scan(&orders7)
 	var lastLogin *time.Time
-	_ = h.DB.QueryRow(r.Context(), `SELECT max(last_login_at) FROM users WHERE brand_id::text=$1`, id).Scan(&lastLogin)
+	_ = h.DB.QueryRow(r.Context(), `SELECT max(last_login_at) FROM core.users WHERE brand_id=$1::bigint`, id).Scan(&lastLogin)
 	httpx.JSON(w, http.StatusOK, map[string]any{
 		"steps": steps, "done": done, "total": len(steps), "complete": done == len(steps),
 		"paid_orders": p.PaidOrders, "paid_orders_7d": orders7, "last_order_at": p.LastOrderAt, "last_login_at": lastLogin,
@@ -185,12 +185,12 @@ func (h *Handler) dashboardExtras(ctx context.Context, role string, out map[stri
 	if Can(role, "leads.view") {
 		rows, err := h.DB.Query(ctx, `
 			SELECT l.business_name, l.stage, COALESCE(u.name,''), l.owner_id IS NULL,
-			       GREATEST(l.updated_at, COALESCE((SELECT max(n.created_at) FROM crm_lead_notes n WHERE n.lead_id=l.id), l.created_at))
-			FROM leads l LEFT JOIN crm_users u ON u.id=l.owner_id
+			       GREATEST(l.updated_at, COALESCE((SELECT max(n.created_at) FROM crm.lead_notes n WHERE n.lead_id=l.id), l.created_at))
+			FROM crm.leads l LEFT JOIN crm.users u ON u.id=l.owner_id
 			WHERE l.stage IN ('new','demo')
-			  AND NOT EXISTS (SELECT 1 FROM brands b WHERE b.lead_id=l.id)
+			  AND NOT EXISTS (SELECT 1 FROM core.brands b WHERE b.lead_id=l.id)
 			  AND (l.owner_id IS NULL
-			       OR GREATEST(l.updated_at, COALESCE((SELECT max(n.created_at) FROM crm_lead_notes n WHERE n.lead_id=l.id), l.created_at)) < now() - interval '3 days')
+			       OR GREATEST(l.updated_at, COALESCE((SELECT max(n.created_at) FROM crm.lead_notes n WHERE n.lead_id=l.id), l.created_at)) < now() - interval '3 days')
 			ORDER BY 5 LIMIT 15`)
 		if err != nil {
 			return err
@@ -277,9 +277,9 @@ func (h *Handler) dashboardExtras(ctx context.Context, role string, out map[stri
 	// ---- money
 	if Can(role, "invoices.view") {
 		rows, err := h.DB.Query(ctx, `
-			SELECT i.id::text, i.invoice_no, b.name, i.total - COALESCE((SELECT SUM(amount) FROM crm_payments p WHERE p.invoice_id=i.id),0),
+			SELECT i.id::text, i.invoice_no, b.name, i.total - COALESCE((SELECT SUM(amount) FROM crm.payments p WHERE p.invoice_id=i.id),0),
 			       (now() AT TIME ZONE 'Asia/Kolkata')::date - i.due_on, i.due_on::timestamptz
-			FROM crm_invoices i JOIN brands b ON b.id=i.brand_id
+			FROM crm.invoices i JOIN core.brands b ON b.id=i.brand_id
 			WHERE i.status='unpaid' AND i.due_on < (now() AT TIME ZONE 'Asia/Kolkata')::date
 			ORDER BY i.due_on LIMIT 15`)
 		if err != nil {
@@ -303,8 +303,8 @@ func (h *Handler) dashboardExtras(ctx context.Context, role string, out map[stri
 	// ---- support
 	if Can(role, "tickets.view") {
 		rows, err := h.DB.Query(ctx, `
-			SELECT t.id::text, t.ticket_no, t.subject, COALESCE(b.name,''), t.priority, t.assigned_to IS NULL, t.created_at
-			FROM crm_tickets t LEFT JOIN brands b ON b.id=t.brand_id
+			SELECT t.id::text, t.id, t.subject, COALESCE(b.name,''), t.priority, t.assigned_to IS NULL, t.created_at
+			FROM crm.tickets t LEFT JOIN core.brands b ON b.id=t.brand_id
 			WHERE t.status IN ('open','in_progress') AND (t.priority IN ('high','urgent') OR t.assigned_to IS NULL)
 			ORDER BY t.created_at LIMIT 15`)
 		if err != nil {
@@ -357,7 +357,7 @@ func (h *Handler) dashboardExtras(ctx context.Context, role string, out map[stri
 		rows, err := h.DB.Query(ctx, `
 			SELECT COALESCE(u.name,'System'), a.action, COALESCE(a.entity,''), COALESCE(a.entity_id,''),
 			       COALESCE(a.meta->>'brand', a.meta->>'brand_name', a.meta->>'business_name', ''), a.created_at
-			FROM crm_audit_logs a LEFT JOIN crm_users u ON u.id=a.crm_user_id
+			FROM crm.audit_logs a LEFT JOIN crm.users u ON u.id=a.crm_user_id
 			ORDER BY a.created_at DESC LIMIT 15`)
 		if err != nil {
 			return err

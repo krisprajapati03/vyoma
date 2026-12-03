@@ -59,7 +59,7 @@ async function changePassword() {
   <div class="shell">
     <header class="top">
       <button class="btn btn-ghost burger" aria-label="Menu" @click="open = !open">☰</button>
-      <strong class="brand">CRM</strong>
+      <strong class="brand">Vyoma CRM</strong>
       <span class="spacer" />
       <span class="muted hide-sm"><b>{{ auth.me?.name }}</b> · {{ roleLabel(auth.role) }}</span>
       <button class="btn btn-ghost btn-sm" title="Light / dark" @click="toggleTheme">◐</button>

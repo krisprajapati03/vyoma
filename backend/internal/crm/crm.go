@@ -63,7 +63,7 @@ func (h *Handler) loadActor(ctx context.Context, id string) (*Actor, bool) {
 	}
 	h.mu.Unlock()
 	a := &Actor{ID: id}
-	err := h.DB.QueryRow(ctx, `SELECT name, role FROM crm_users WHERE id::text=$1 AND is_active`, id).Scan(&a.Name, &a.Role)
+	err := h.DB.QueryRow(ctx, `SELECT name, role FROM crm.users WHERE id=$1::bigint AND is_active`, id).Scan(&a.Name, &a.Role)
 	if err != nil {
 		return nil, false
 	}
@@ -133,7 +133,7 @@ func audit(ctx context.Context, q querier, actor, action, entity, entityID strin
 	if mj != nil {
 		m = string(mj)
 	}
-	_, err := q.Exec(ctx, `INSERT INTO crm_audit_logs (crm_user_id, action, entity, entity_id, meta) VALUES ($1::uuid,$2,$3,$4,$5::jsonb)`,
+	_, err := q.Exec(ctx, `INSERT INTO crm.audit_logs (crm_user_id, action, entity, entity_id, meta) VALUES ($1::bigint,$2,$3,$4,$5::jsonb)`,
 		uid, action, entity, entityID, m)
 	return err
 }

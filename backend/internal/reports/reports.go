@@ -27,7 +27,7 @@ const (
 )
 
 // billWhere selects paid bills of one outlet ($1) whose paid_at falls on IST days $2..$3 (inclusive). Alias: b.
-const billWhere = ` b.outlet_id = $1::uuid AND b.status = 'paid'
+const billWhere = ` b.outlet_id = $1::bigint AND b.status = 'paid'
 	AND b.paid_at >= (($2::date)::timestamp AT TIME ZONE 'Asia/Kolkata')
 	AND b.paid_at <  ((($3::date) + 1)::timestamp AT TIME ZONE 'Asia/Kolkata') `
 

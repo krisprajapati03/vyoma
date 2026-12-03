@@ -50,8 +50,8 @@ func (h *Handler) DaySheet(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.DB.Query(r.Context(), `
 		SELECT e.id::text, e.name, COALESCE(e.designation,''), COALESCE(a.status,''),
 		       COALESCE(to_char(a.check_in,'HH24:MI'),''), COALESCE(to_char(a.check_out,'HH24:MI'),''), COALESCE(a.note,'')
-		FROM employees e LEFT JOIN attendance a ON a.employee_id=e.id AND a.att_date=$2::date
-		WHERE e.outlet_id::text=$1 AND (e.is_active OR a.id IS NOT NULL)
+		FROM hr.employees e LEFT JOIN hr.attendance a ON a.employee_id=e.id AND a.att_date=$2::date
+		WHERE e.outlet_id=$1::bigint AND (e.is_active OR a.id IS NOT NULL)
 		ORDER BY lower(e.name)`, auth.OutletID(r.Context()), date)
 	if err != nil {
 		httpx.Fail(w, err)
@@ -87,7 +87,7 @@ func (h *Handler) Mark(w http.ResponseWriter, r *http.Request) {
 	}
 	in.Note = strings.TrimSpace(in.Note)
 	switch {
-	case !httpx.IsUUID(in.EmployeeID):
+	case !httpx.IsID(in.EmployeeID):
 		bad(w, "choose an employee")
 		return
 	case !validStatus(in.Status):
@@ -111,8 +111,8 @@ func (h *Handler) Mark(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, err := h.DB.Exec(r.Context(), `
-		INSERT INTO attendance (outlet_id, employee_id, att_date, status, check_in, check_out, note, marked_by)
-		VALUES ($1::uuid,$2::uuid,$3::date,$4,NULLIF($5,'')::time,NULLIF($6,'')::time,NULLIF($7,''),$8::uuid)
+		INSERT INTO hr.attendance (outlet_id, employee_id, att_date, status, check_in, check_out, note, marked_by)
+		VALUES ($1::bigint,$2::bigint,$3::date,$4,NULLIF($5,'')::time,NULLIF($6,'')::time,NULLIF($7,''),$8::bigint)
 		ON CONFLICT (employee_id, att_date) DO UPDATE SET status=EXCLUDED.status, check_in=EXCLUDED.check_in,
 		  check_out=EXCLUDED.check_out, note=EXCLUDED.note, marked_by=EXCLUDED.marked_by`,
 		auth.OutletID(r.Context()), in.EmployeeID, in.Date, in.Status, in.CheckIn, in.CheckOut, in.Note,
@@ -146,7 +146,7 @@ func (h *Handler) MarkBulk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, id := range in.EmployeeIDs {
-		if !httpx.IsUUID(id) {
+		if !httpx.IsID(id) {
 			bad(w, "invalid employee id")
 			return
 		}
@@ -156,9 +156,9 @@ func (h *Handler) MarkBulk(w http.ResponseWriter, r *http.Request) {
 		conflict = "DO UPDATE SET status=EXCLUDED.status, marked_by=EXCLUDED.marked_by"
 	}
 	tag, err := h.DB.Exec(r.Context(), `
-		INSERT INTO attendance (outlet_id, employee_id, att_date, status, marked_by)
-		SELECT e.outlet_id, e.id, $2::date, $3, $4::uuid FROM employees e
-		WHERE e.outlet_id::text=$1 AND e.is_active AND (cardinality($5::text[])=0 OR e.id::text = ANY($5::text[]))
+		INSERT INTO hr.attendance (outlet_id, employee_id, att_date, status, marked_by)
+		SELECT e.outlet_id, e.id, $2::date, $3, $4::bigint FROM hr.employees e
+		WHERE e.outlet_id=$1::bigint AND e.is_active AND (cardinality($5::text[])=0 OR e.id::text = ANY($5::text[]))
 		ON CONFLICT (employee_id, att_date) `+conflict,
 		auth.OutletID(r.Context()), in.Date, in.Status, auth.FromContext(r.Context()).Subject, in.EmployeeIDs)
 	if err != nil {
@@ -172,14 +172,14 @@ func (h *Handler) MarkBulk(w http.ResponseWriter, r *http.Request) {
 // ClearMark removes one mark (back to "not marked").
 func (h *Handler) ClearMark(w http.ResponseWriter, r *http.Request) {
 	emp, date := r.URL.Query().Get("employee_id"), r.URL.Query().Get("date")
-	if !httpx.IsUUID(emp) {
+	if !httpx.IsID(emp) {
 		bad(w, "choose an employee")
 		return
 	}
 	if !checkDate(w, date) {
 		return
 	}
-	if _, err := h.DB.Exec(r.Context(), `DELETE FROM attendance WHERE employee_id=$1::uuid AND att_date=$2::date AND outlet_id::text=$3`,
+	if _, err := h.DB.Exec(r.Context(), `DELETE FROM hr.attendance WHERE employee_id=$1::bigint AND att_date=$2::date AND outlet_id=$3::bigint`,
 		emp, date, auth.OutletID(r.Context())); err != nil {
 		httpx.Fail(w, err)
 		return
@@ -214,9 +214,9 @@ func (h *Handler) MonthGrid(w http.ResponseWriter, r *http.Request) {
 	outlet := auth.OutletID(r.Context())
 	rows, err := h.DB.Query(r.Context(), `
 		SELECT e.id::text, e.name, COALESCE(e.designation,''), a.att_date, a.status
-		FROM employees e
-		LEFT JOIN attendance a ON a.employee_id=e.id AND a.att_date >= $2::date AND a.att_date < ($2::date + interval '1 month')
-		WHERE e.outlet_id::text=$1
+		FROM hr.employees e
+		LEFT JOIN hr.attendance a ON a.employee_id=e.id AND a.att_date >= $2::date AND a.att_date < ($2::date + interval '1 month')
+		WHERE e.outlet_id=$1::bigint
 		  AND (e.is_active OR a.id IS NOT NULL)
 		ORDER BY lower(e.name), e.id`, outlet, m.Format("2006-01-02"))
 	if err != nil {

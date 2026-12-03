@@ -44,7 +44,7 @@ func (h *Handler) dayRows(ctx context.Context, outlet string, d dateRange) ([]da
 		SELECT (b.paid_at AT TIME ZONE 'Asia/Kolkata')::date::text, count(*), sum(b.subtotal), sum(b.discount_amount),
 		       sum(b.service_charge), sum(b.taxable_value), sum(b.cgst), sum(b.sgst), sum(b.non_gst_amount),
 		       sum(b.round_off), sum(b.grand_total)
-		FROM bills b WHERE`+billWhere+`GROUP BY 1 ORDER BY 1`, outlet, d.FromS(), d.ToS())
+		FROM pos.bills b WHERE`+billWhere+`GROUP BY 1 ORDER BY 1`, outlet, d.FromS(), d.ToS())
 	if err != nil {
 		return nil, err
 	}
@@ -150,10 +150,10 @@ func (h *Handler) itemRows(ctx context.Context, outlet string, d dateRange) ([]i
 		       COALESCE(sum((oi.unit_price + oi.modifiers_total) * oi.quantity) FILTER (WHERE oi.status = 'active'), 0),
 		       COALESCE(sum(oi.quantity) FILTER (WHERE oi.status = 'void'), 0),
 		       COALESCE(sum((oi.unit_price + oi.modifiers_total) * oi.quantity) FILTER (WHERE oi.status = 'void'), 0)
-		FROM bills b
-		JOIN order_items oi ON oi.order_id = b.order_id
-		JOIN items i ON i.id = oi.item_id
-		LEFT JOIN categories c ON c.id = i.category_id
+		FROM pos.bills b
+		JOIN pos.order_items oi ON oi.order_id = b.order_id
+		JOIN catalog.items i ON i.id = oi.item_id
+		LEFT JOIN catalog.categories c ON c.id = i.category_id
 		WHERE`+billWhere+`GROUP BY oi.item_id, i.name, c.name, i.sold_by
 		ORDER BY 8 DESC, 3, i.name`, outlet, d.FromS(), d.ToS())
 	if err != nil {
@@ -250,7 +250,7 @@ type payRow struct {
 func (h *Handler) payRows(ctx context.Context, outlet string, d dateRange) ([]payRow, int64, error) {
 	rows, err := h.DB.Query(ctx, `
 		SELECT p.method, count(*), count(DISTINCT p.bill_id), sum(p.amount)
-		FROM bills b JOIN payments p ON p.bill_id = b.id
+		FROM pos.bills b JOIN pos.payments p ON p.bill_id = b.id
 		WHERE`+billWhere+`GROUP BY p.method`, outlet, d.FromS(), d.ToS())
 	if err != nil {
 		return nil, 0, err
@@ -294,7 +294,7 @@ func (h *Handler) Payments(w http.ResponseWriter, r *http.Request) {
 	var paid, split int64
 	err = h.DB.QueryRow(r.Context(), `
 		SELECT count(*), count(*) FILTER (WHERE n > 1) FROM (
-			SELECT b.id, count(p.id) n FROM bills b LEFT JOIN payments p ON p.bill_id = b.id
+			SELECT b.id, count(p.id) n FROM pos.bills b LEFT JOIN pos.payments p ON p.bill_id = b.id
 			WHERE`+billWhere+`GROUP BY b.id) x`, outlet, d.FromS(), d.ToS()).Scan(&paid, &split)
 	if err != nil {
 		httpx.Fail(w, err)
@@ -352,7 +352,7 @@ func (h *Handler) GST(w http.ResponseWriter, r *http.Request) {
 	outlet, ctx := auth.OutletID(r.Context()), r.Context()
 	rows, err := h.DB.Query(ctx, `
 		SELECT b.gst_rate_bp, count(*), sum(b.taxable_value), sum(b.cgst), sum(b.sgst)
-		FROM bills b WHERE`+billWhere+`AND b.document_type = 'tax_invoice' GROUP BY 1 ORDER BY 1`, outlet, d.FromS(), d.ToS())
+		FROM pos.bills b WHERE`+billWhere+`AND b.document_type = 'tax_invoice' GROUP BY 1 ORDER BY 1`, outlet, d.FromS(), d.ToS())
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -382,7 +382,7 @@ func (h *Handler) GST(w http.ResponseWriter, r *http.Request) {
 		SELECT count(*) FILTER (WHERE b.document_type = 'bill_of_supply'),
 		       COALESCE(sum(b.taxable_value) FILTER (WHERE b.document_type = 'bill_of_supply'), 0),
 		       count(*) FILTER (WHERE b.non_gst_amount > 0), COALESCE(sum(b.non_gst_amount), 0)
-		FROM bills b WHERE`+billWhere, outlet, d.FromS(), d.ToS()).Scan(&bos.Bills, &bos.Amount, &nong.Bills, &nong.Amount)
+		FROM pos.bills b WHERE`+billWhere, outlet, d.FromS(), d.ToS()).Scan(&bos.Bills, &bos.Amount, &nong.Bills, &nong.Amount)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -391,7 +391,7 @@ func (h *Handler) GST(w http.ResponseWriter, r *http.Request) {
 	reg, err := h.DB.Query(ctx, `
 		SELECT b.invoice_no, (b.paid_at AT TIME ZONE 'Asia/Kolkata')::date::text, b.document_type, b.gst_rate_bp,
 		       b.taxable_value, b.cgst, b.sgst, b.non_gst_amount, b.round_off, b.grand_total
-		FROM bills b WHERE`+billWhere+`ORDER BY b.paid_at, b.invoice_no`, outlet, d.FromS(), d.ToS())
+		FROM pos.bills b WHERE`+billWhere+`ORDER BY b.paid_at, b.invoice_no`, outlet, d.FromS(), d.ToS())
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -453,7 +453,7 @@ func (h *Handler) Hourly(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, err := h.DB.Query(ctx, `
 		SELECT extract(hour FROM b.paid_at AT TIME ZONE 'Asia/Kolkata')::int, count(*), sum(b.grand_total)
-		FROM bills b WHERE`+billWhere+`GROUP BY 1`, outlet, d.FromS(), d.ToS())
+		FROM pos.bills b WHERE`+billWhere+`GROUP BY 1`, outlet, d.FromS(), d.ToS())
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -478,7 +478,7 @@ func (h *Handler) Hourly(w http.ResponseWriter, r *http.Request) {
 	}
 	rows2, err := h.DB.Query(ctx, `
 		SELECT extract(dow FROM b.paid_at AT TIME ZONE 'Asia/Kolkata')::int, count(*), sum(b.grand_total)
-		FROM bills b WHERE`+billWhere+`GROUP BY 1`, outlet, d.FromS(), d.ToS())
+		FROM pos.bills b WHERE`+billWhere+`GROUP BY 1`, outlet, d.FromS(), d.ToS())
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -526,7 +526,7 @@ func (h *Handler) Today(w http.ResponseWriter, r *http.Request) {
 	outlet, ctx := auth.OutletID(r.Context()), r.Context()
 	d := dateRange{From: todayIST(), To: todayIST()}
 	var bills, sales int64
-	if err := h.DB.QueryRow(ctx, `SELECT count(*), COALESCE(sum(b.grand_total), 0) FROM bills b WHERE`+billWhere,
+	if err := h.DB.QueryRow(ctx, `SELECT count(*), COALESCE(sum(b.grand_total), 0) FROM pos.bills b WHERE`+billWhere,
 		outlet, d.FromS(), d.ToS()).Scan(&bills, &sales); err != nil {
 		httpx.Fail(w, err)
 		return
@@ -546,7 +546,7 @@ func (h *Handler) Today(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var open int64
-	if err := h.DB.QueryRow(ctx, `SELECT count(*) FROM orders WHERE outlet_id = $1::uuid AND status IN ('open','billed')`, outlet).Scan(&open); err != nil {
+	if err := h.DB.QueryRow(ctx, `SELECT count(*) FROM pos.orders WHERE outlet_id = $1::bigint AND status IN ('open','billed')`, outlet).Scan(&open); err != nil {
 		httpx.Fail(w, err)
 		return
 	}

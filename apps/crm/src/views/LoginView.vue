@@ -27,8 +27,8 @@ async function submit() {
 <template>
   <div class="wrap">
     <form class="card box" @submit.prevent="submit">
-      <div class="logo">CRM</div>
-      <h1>CRM sign in</h1>
+      <div class="logo">V</div>
+      <h1>Vyoma CRM sign in</h1>
       <p class="muted">Sales, support and finance team</p>
       <label class="field"><span class="label">Email</span>
         <input class="input" type="email" v-model="email" autocomplete="username" required autofocus />

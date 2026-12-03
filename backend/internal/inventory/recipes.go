@@ -24,11 +24,11 @@ func (h *Handler) ListRecipes(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.DB.Query(r.Context(), `
 		SELECT i.id::text, i.name, c.name, COALESCE(oi.price, i.price),
 		       COALESCE(sum(round(l.quantity * m.cost_per_unit)),0)::bigint, count(l.material_id)
-		FROM items i JOIN categories c ON c.id=i.category_id
-		LEFT JOIN outlet_items oi ON oi.item_id=i.id AND oi.outlet_id::text=$2
-		LEFT JOIN inv_recipe_lines l ON l.item_id=i.id AND l.outlet_id::text=$2
-		LEFT JOIN inv_materials m ON m.id=l.material_id
-		WHERE i.brand_id::text=$1 AND i.is_active
+		FROM catalog.items i JOIN catalog.categories c ON c.id=i.category_id
+		LEFT JOIN catalog.outlet_items oi ON oi.item_id=i.id AND oi.outlet_id=$2::bigint
+		LEFT JOIN inventory.recipe_lines l ON l.item_id=i.id AND l.outlet_id=$2::bigint
+		LEFT JOIN inventory.materials m ON m.id=l.material_id
+		WHERE i.brand_id=$1::bigint AND i.is_active
 		GROUP BY i.id, c.name, oi.price, c.sort_order
 		ORDER BY c.sort_order, c.name, i.sort_order, i.name`, auth.FromContext(r.Context()).BrandID, auth.OutletID(r.Context()))
 	if err != nil {
@@ -61,9 +61,9 @@ type recipeLine struct {
 }
 
 func (h *Handler) itemInBrand(ctx context.Context, itemID string) (name string, price int64, err error) {
-	err = h.DB.QueryRow(ctx, `SELECT i.name, COALESCE(oi.price, i.price) FROM items i
-		LEFT JOIN outlet_items oi ON oi.item_id=i.id AND oi.outlet_id::text=$3
-		WHERE i.id=$1::uuid AND i.brand_id::text=$2`, itemID, auth.FromContext(ctx).BrandID, auth.OutletID(ctx)).Scan(&name, &price)
+	err = h.DB.QueryRow(ctx, `SELECT i.name, COALESCE(oi.price, i.price) FROM catalog.items i
+		LEFT JOIN catalog.outlet_items oi ON oi.item_id=i.id AND oi.outlet_id=$3::bigint
+		WHERE i.id=$1::bigint AND i.brand_id=$2::bigint`, itemID, auth.FromContext(ctx).BrandID, auth.OutletID(ctx)).Scan(&name, &price)
 	return
 }
 
@@ -78,8 +78,8 @@ func (h *Handler) GetRecipe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, err := h.DB.Query(r.Context(), `SELECT l.material_id::text, m.name, m.unit, l.quantity::float8, m.cost_per_unit, round(l.quantity*m.cost_per_unit)::bigint
-		FROM inv_recipe_lines l JOIN inv_materials m ON m.id=l.material_id
-		WHERE l.item_id=$1::uuid AND l.outlet_id::text=$2 ORDER BY m.name`, id, auth.OutletID(r.Context()))
+		FROM inventory.recipe_lines l JOIN inventory.materials m ON m.id=l.material_id
+		WHERE l.item_id=$1::bigint AND l.outlet_id=$2::bigint ORDER BY m.name`, id, auth.OutletID(r.Context()))
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -120,7 +120,7 @@ func (h *Handler) SetRecipe(w http.ResponseWriter, r *http.Request) {
 		l := &in.Lines[i]
 		l.Quantity = r3(l.Quantity)
 		switch {
-		case !httpx.IsUUID(l.MaterialID):
+		case !httpx.IsID(l.MaterialID):
 			httpx.Error(w, http.StatusBadRequest, "choose a material for every line")
 		case !okNum(l.Quantity) || l.Quantity <= 0:
 			httpx.Error(w, http.StatusBadRequest, "quantity per portion must be more than zero (up to 3 decimals)")
@@ -144,13 +144,13 @@ func (h *Handler) SetRecipe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, `DELETE FROM inv_recipe_lines WHERE item_id=$1::uuid AND outlet_id::text=$2`, id, outlet); err != nil {
+	if _, err = tx.Exec(ctx, `DELETE FROM inventory.recipe_lines WHERE item_id=$1::bigint AND outlet_id=$2::bigint`, id, outlet); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
 	for _, l := range in.Lines {
 		var n int
-		if err = tx.QueryRow(ctx, `SELECT count(*) FROM inv_materials WHERE id=$1::uuid AND outlet_id::text=$2 AND is_active`, l.MaterialID, outlet).Scan(&n); err != nil {
+		if err = tx.QueryRow(ctx, `SELECT count(*) FROM inventory.materials WHERE id=$1::bigint AND outlet_id=$2::bigint AND is_active`, l.MaterialID, outlet).Scan(&n); err != nil {
 			httpx.Fail(w, err)
 			return
 		}
@@ -158,7 +158,7 @@ func (h *Handler) SetRecipe(w http.ResponseWriter, r *http.Request) {
 			httpx.Error(w, http.StatusBadRequest, "one of the materials was not found")
 			return
 		}
-		if _, err = tx.Exec(ctx, `INSERT INTO inv_recipe_lines (outlet_id, item_id, material_id, quantity) VALUES ($1::uuid,$2::uuid,$3::uuid,$4::numeric)`,
+		if _, err = tx.Exec(ctx, `INSERT INTO inventory.recipe_lines (outlet_id, item_id, material_id, quantity) VALUES ($1::bigint,$2::bigint,$3::bigint,$4::numeric)`,
 			outlet, id, l.MaterialID, l.Quantity); err != nil {
 			httpx.Fail(w, err)
 			return
@@ -177,7 +177,7 @@ func (h *Handler) SetRecipe(w http.ResponseWriter, r *http.Request) {
 // 'sale' movements is skipped. Stock may go negative; the ledger shows the negative balance.
 func (h *Handler) DeductForOrder(ctx context.Context, tx pgx.Tx, orderID string) error {
 	var outlet string
-	if err := tx.QueryRow(ctx, `SELECT outlet_id::text FROM orders WHERE id=$1::uuid`, orderID).Scan(&outlet); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT outlet_id::text FROM pos.orders WHERE id=$1::bigint`, orderID).Scan(&outlet); err != nil {
 		return err
 	}
 	// serialise concurrent deductions of the same order, then check for earlier ones
@@ -185,15 +185,15 @@ func (h *Handler) DeductForOrder(ctx context.Context, tx pgx.Tx, orderID string)
 		return err
 	}
 	var done bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM inv_movements WHERE type='sale' AND ref_id=$1::uuid)`, orderID).Scan(&done); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM inventory.movements WHERE type='sale' AND ref_id=$1::bigint)`, orderID).Scan(&done); err != nil {
 		return err
 	}
 	if done {
 		return nil
 	}
 	rows, err := tx.Query(ctx, `SELECT l.material_id::text, sum(l.quantity * oi.quantity)::float8
-		FROM order_items oi JOIN inv_recipe_lines l ON l.item_id=oi.item_id AND l.outlet_id=$2::uuid
-		WHERE oi.order_id=$1::uuid AND oi.status='active'
+		FROM pos.order_items oi JOIN inventory.recipe_lines l ON l.item_id=oi.item_id AND l.outlet_id=$2::bigint
+		WHERE oi.order_id=$1::bigint AND oi.status='active'
 		GROUP BY l.material_id ORDER BY l.material_id`, orderID, outlet)
 	if err != nil {
 		return err

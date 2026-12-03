@@ -65,7 +65,7 @@ matrix() { # label method path body  then 4 flags in order admin sales support f
     if [ "$want" = y ]; then allowed "$label [$who]" "${!who}" "$method" "$path" "$body"; else denied "$label [$who]" "${!who}" "$method" "$path" "$body"; fi
   done
 }
-Z=00000000-0000-0000-0000-000000000000
+Z=999999999
 matrix "GET dashboard"        GET /crm/dashboard ""  y y y y
 matrix "GET leads"            GET /crm/leads ""      y y n n
 matrix "POST leads"           POST /crm/leads '{}'   y y n n
@@ -99,7 +99,7 @@ echo "== plans (super admin) =="
 call $ADMIN GET /crm/plans
 STARTER=$(sed -E 's/.*"id":"([^"]+)","code":"starter".*/\1/' "$OUT")
 GROWTH=$(sed -E 's/.*"id":"([^"]+)","code":"growth".*/\1/' "$OUT")
-[ ${#STARTER} = 36 ] && ok "seed plans found" || bad "seed plans"
+[ -n "$STARTER" ] && ok "seed plans found" || bad "seed plans"
 PC="t$RUN"
 expect "create plan" 201 $ADMIN POST /crm/plans "{\"code\":\"$PC\",\"name\":\"Test Plan\",\"price_monthly\":10000,\"price_yearly\":100000,\"max_outlets\":2,\"max_users\":5,\"features\":{\"qr_ordering\":true}}"
 PLAN=$(field id)
@@ -241,7 +241,7 @@ call $ADMIN GET /crm/brands/$BRAND/overview
 has '"extra":0' && ok "preview saved nothing" || bad "preview must not save"
 expect "extra users above 1000 refused" 400 $FINANCE POST /crm/subscriptions/$SUBNOW/extra-users '{"extra_users":1001}'
 expect "buy 3 extra users" 200 $FINANCE POST /crm/subscriptions/$SUBNOW/extra-users '{"extra_users":3}'
-has '"invoice_id":"[0-9a-f-]\{36\}"' && ok "an invoice is created for the new users" || bad "extra users invoice"
+has '"invoice_id":"[0-9][0-9]*"' && ok "an invoice is created for the new users" || bad "extra users invoice"
 XINV=$(field invoice_id)
 call $FINANCE GET /crm/invoices/$XINV
 has 'extra user(s)' && has '"total":17700' && ok "invoice shows the extra users and GST" || bad "extra users invoice lines"

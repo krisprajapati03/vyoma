@@ -29,8 +29,8 @@ func (h *Handler) ListPlans(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.DB.Query(r.Context(), `
 		SELECT p.id::text, p.code, p.name, p.price_monthly, p.price_yearly, p.max_outlets, p.max_users,
 		       p.extra_user_monthly, p.extra_user_yearly, p.features, p.is_active,
-		       (SELECT count(*) FROM brands b `+curSub+` WHERE cs.plan_id=p.id AND cs.eff IN ('trial','active')), p.created_at
-		FROM plans p ORDER BY p.is_active DESC, p.price_monthly, p.name`)
+		       (SELECT count(*) FROM core.brands b `+curSub+` WHERE cs.plan_id=p.id AND cs.eff IN ('trial','active')), p.created_at
+		FROM crm.plans p ORDER BY p.is_active DESC, p.price_monthly, p.name`)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -108,7 +108,7 @@ func (h *Handler) CreatePlan(w http.ResponseWriter, r *http.Request) {
 	active := in.IsActive == nil || *in.IsActive
 	var id string
 	err := h.DB.QueryRow(r.Context(), `
-		INSERT INTO plans (code, name, price_monthly, price_yearly, max_outlets, max_users, extra_user_monthly, extra_user_yearly, features, is_active)
+		INSERT INTO crm.plans (code, name, price_monthly, price_yearly, max_outlets, max_users, extra_user_monthly, extra_user_yearly, features, is_active)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10) RETURNING id::text`,
 		in.Code, in.Name, in.PriceMonthly, in.PriceYearly, in.MaxOutlets, in.MaxUsers, in.ExtraUserMonthly, in.ExtraUserYearly, string(feat), active).Scan(&id)
 	if err != nil {
@@ -137,8 +137,8 @@ func (h *Handler) UpdatePlan(w http.ResponseWriter, r *http.Request) {
 	}
 	feat, _ := json.Marshal(in.Features)
 	tag, err := h.DB.Exec(r.Context(), `
-		UPDATE plans SET name=$2, price_monthly=$3, price_yearly=$4, max_outlets=$5, max_users=$6,
-		       extra_user_monthly=$7, extra_user_yearly=$8, features=$9::jsonb WHERE id::text=$1`,
+		UPDATE crm.plans SET name=$2, price_monthly=$3, price_yearly=$4, max_outlets=$5, max_users=$6,
+		       extra_user_monthly=$7, extra_user_yearly=$8, features=$9::jsonb WHERE id=$1::bigint`,
 		id, in.Name, in.PriceMonthly, in.PriceYearly, in.MaxOutlets, in.MaxUsers, in.ExtraUserMonthly, in.ExtraUserYearly, string(feat))
 	if err != nil {
 		httpx.Fail(w, err)
@@ -167,7 +167,7 @@ func (h *Handler) SetPlanActive(w http.ResponseWriter, r *http.Request) {
 		bad(w, "say whether the plan is active")
 		return
 	}
-	tag, err := h.DB.Exec(r.Context(), `UPDATE plans SET is_active=$2 WHERE id::text=$1`, id, *in.IsActive)
+	tag, err := h.DB.Exec(r.Context(), `UPDATE crm.plans SET is_active=$2 WHERE id=$1::bigint`, id, *in.IsActive)
 	if err != nil {
 		httpx.Fail(w, err)
 		return

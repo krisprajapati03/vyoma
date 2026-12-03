@@ -34,8 +34,8 @@ type category struct {
 func (h *Handler) ListCategories(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.DB.Query(r.Context(), `
 		SELECT c.id::text, c.name, c.sort_order, c.is_active,
-		       (SELECT count(*) FROM items i WHERE i.category_id=c.id AND i.is_active)
-		FROM categories c WHERE c.brand_id::text=$1 AND c.is_active ORDER BY c.sort_order, c.name`, brandID(r))
+		       (SELECT count(*) FROM catalog.items i WHERE i.category_id=c.id AND i.is_active)
+		FROM catalog.categories c WHERE c.brand_id=$1::bigint AND c.is_active ORDER BY c.sort_order, c.name`, brandID(r))
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -75,7 +75,7 @@ func (h *Handler) CreateCategory(w http.ResponseWriter, r *http.Request) {
 	}
 	var id string
 	err := h.DB.QueryRow(r.Context(),
-		`INSERT INTO categories (brand_id, name, sort_order) VALUES ($1::uuid,$2,$3) RETURNING id::text`,
+		`INSERT INTO catalog.categories (brand_id, name, sort_order) VALUES ($1::bigint,$2,$3) RETURNING id::text`,
 		brandID(r), in.Name, in.SortOrder).Scan(&id)
 	if err != nil {
 		httpx.Fail(w, err)
@@ -98,7 +98,7 @@ func (h *Handler) UpdateCategory(w http.ResponseWriter, r *http.Request) {
 		active = *in.IsActive
 	}
 	tag, err := h.DB.Exec(r.Context(),
-		`UPDATE categories SET name=$3, sort_order=$4, is_active=$5 WHERE id=$1::uuid AND brand_id::text=$2`,
+		`UPDATE catalog.categories SET name=$3, sort_order=$4, is_active=$5 WHERE id=$1::bigint AND brand_id=$2::bigint`,
 		id, brandID(r), in.Name, in.SortOrder, active)
 	if err != nil {
 		httpx.Fail(w, err)
@@ -118,7 +118,7 @@ func (h *Handler) DeleteCategory(w http.ResponseWriter, r *http.Request) {
 	}
 	var n int
 	if err := h.DB.QueryRow(r.Context(),
-		`SELECT count(*) FROM items WHERE category_id=$1::uuid AND is_active`, id).Scan(&n); err != nil {
+		`SELECT count(*) FROM catalog.items WHERE category_id=$1::bigint AND is_active`, id).Scan(&n); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -128,7 +128,7 @@ func (h *Handler) DeleteCategory(w http.ResponseWriter, r *http.Request) {
 	}
 	// items that were soft-deleted still point here, so hide the category instead of removing it
 	tag, err := h.DB.Exec(r.Context(),
-		`UPDATE categories SET is_active=false WHERE id=$1::uuid AND brand_id::text=$2`, id, brandID(r))
+		`UPDATE catalog.categories SET is_active=false WHERE id=$1::bigint AND brand_id=$2::bigint`, id, brandID(r))
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -165,13 +165,13 @@ func (h *Handler) ListItems(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.DB.Query(r.Context(), `
 		SELECT i.id::text, i.category_id::text, c.name, i.name, COALESCE(i.description,''), i.food_type,
 		       i.price, oi.price, COALESCE(oi.is_available,true), i.outside_gst, i.sort_order, i.is_active, i.sold_by,
-		       (SELECT count(*) FROM item_variants v WHERE v.item_id=i.id AND v.is_active),
-		       (SELECT count(*) FROM item_modifier_groups x WHERE x.item_id=i.id),
+		       (SELECT count(*) FROM catalog.item_variants v WHERE v.item_id=i.id AND v.is_active),
+		       (SELECT count(*) FROM catalog.item_modifier_groups x WHERE x.item_id=i.id),
 		       ''||`+ImageURLExpr+`
-		FROM items i
-		JOIN categories c ON c.id=i.category_id
-		LEFT JOIN outlet_items oi ON oi.item_id=i.id AND oi.outlet_id::text=$2
-		WHERE i.brand_id::text=$1 AND i.is_active
+		FROM catalog.items i
+		JOIN catalog.categories c ON c.id=i.category_id
+		LEFT JOIN catalog.outlet_items oi ON oi.item_id=i.id AND oi.outlet_id=$2::bigint
+		WHERE i.brand_id=$1::bigint AND i.is_active
 		ORDER BY c.sort_order, c.name, i.sort_order, i.name`, brandID(r), auth.OutletID(r.Context()))
 	if err != nil {
 		httpx.Fail(w, err)
@@ -208,7 +208,7 @@ func (in *itemIn) valid(w http.ResponseWriter) bool {
 		in.SoldBy = "unit"
 	}
 	switch {
-	case !httpx.IsUUID(in.CategoryID):
+	case !httpx.IsID(in.CategoryID):
 		httpx.Error(w, http.StatusBadRequest, "choose a category")
 	case in.Name == "" || len(in.Name) > 120:
 		httpx.Error(w, http.StatusBadRequest, "item name is required (max 120 characters)")
@@ -229,7 +229,7 @@ func (in *itemIn) valid(w http.ResponseWriter) bool {
 func (h *Handler) categoryInBrand(r *http.Request, categoryID string) (bool, error) {
 	var ok bool
 	err := h.DB.QueryRow(r.Context(),
-		`SELECT EXISTS(SELECT 1 FROM categories WHERE id=$1::uuid AND brand_id::text=$2 AND is_active)`,
+		`SELECT EXISTS(SELECT 1 FROM catalog.categories WHERE id=$1::bigint AND brand_id=$2::bigint AND is_active)`,
 		categoryID, brandID(r)).Scan(&ok)
 	return ok, err
 }
@@ -245,8 +245,8 @@ func (h *Handler) CreateItem(w http.ResponseWriter, r *http.Request) {
 	}
 	var id string
 	err := h.DB.QueryRow(r.Context(), `
-		INSERT INTO items (brand_id, category_id, name, description, food_type, price, outside_gst, sort_order, sold_by)
-		VALUES ($1::uuid,$2::uuid,$3,NULLIF($4,''),$5,$6,$7,$8,$9) RETURNING id::text`,
+		INSERT INTO catalog.items (brand_id, category_id, name, description, food_type, price, outside_gst, sort_order, sold_by)
+		VALUES ($1::bigint,$2::bigint,$3,NULLIF($4,''),$5,$6,$7,$8,$9) RETURNING id::text`,
 		brandID(r), in.CategoryID, in.Name, in.Description, in.FoodType, in.Price, in.OutsideGST, in.SortOrder, in.SoldBy).Scan(&id)
 	if err != nil {
 		httpx.Fail(w, err)
@@ -269,9 +269,9 @@ func (h *Handler) UpdateItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tag, err := h.DB.Exec(r.Context(), `
-		UPDATE items SET category_id=$3::uuid, name=$4, description=NULLIF($5,''), food_type=$6,
+		UPDATE catalog.items SET category_id=$3::bigint, name=$4, description=NULLIF($5,''), food_type=$6,
 		       price=$7, outside_gst=$8, sort_order=$9, sold_by=$10
-		WHERE id=$1::uuid AND brand_id::text=$2`,
+		WHERE id=$1::bigint AND brand_id=$2::bigint`,
 		id, brandID(r), in.CategoryID, in.Name, in.Description, in.FoodType, in.Price, in.OutsideGST, in.SortOrder, in.SoldBy)
 	if err != nil {
 		httpx.Fail(w, err)
@@ -291,7 +291,7 @@ func (h *Handler) DeleteItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tag, err := h.DB.Exec(r.Context(),
-		`UPDATE items SET is_active=false WHERE id=$1::uuid AND brand_id::text=$2`, id, brandID(r))
+		`UPDATE catalog.items SET is_active=false WHERE id=$1::bigint AND brand_id=$2::bigint`, id, brandID(r))
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -321,8 +321,8 @@ func (h *Handler) SetOutletItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tag, err := h.DB.Exec(r.Context(), `
-		INSERT INTO outlet_items (outlet_id, item_id, price, is_available)
-		SELECT $3::uuid, i.id, $4, $5 FROM items i WHERE i.id=$1::uuid AND i.brand_id::text=$2
+		INSERT INTO catalog.outlet_items (outlet_id, item_id, price, is_available)
+		SELECT $3::bigint, i.id, $4, $5 FROM catalog.items i WHERE i.id=$1::bigint AND i.brand_id=$2::bigint
 		ON CONFLICT (outlet_id, item_id) DO UPDATE SET price=EXCLUDED.price, is_available=EXCLUDED.is_available`,
 		id, brandID(r), auth.OutletID(r.Context()), in.Price, in.IsAvailable)
 	if err != nil {
@@ -357,8 +357,8 @@ type menuItem struct {
 func MenuOptions(ctx context.Context, db *pgxpool.Pool, brand string) (map[string][]variantView, map[string][]string, []groupView, error) {
 	variants := map[string][]variantView{}
 	vrows, err := db.Query(ctx, `
-		SELECT v.item_id::text, v.id::text, v.name, v.price, v.sort_order FROM item_variants v
-		JOIN items i ON i.id=v.item_id WHERE i.brand_id::text=$1 AND i.is_active AND v.is_active
+		SELECT v.item_id::text, v.id::text, v.name, v.price, v.sort_order FROM catalog.item_variants v
+		JOIN catalog.items i ON i.id=v.item_id WHERE i.brand_id=$1::bigint AND i.is_active AND v.is_active
 		ORDER BY v.sort_order, v.price, v.name`, brand)
 	if err != nil {
 		return nil, nil, nil, err
@@ -376,8 +376,8 @@ func MenuOptions(ctx context.Context, db *pgxpool.Pool, brand string) (map[strin
 
 	links := map[string][]string{}
 	lrows, err := db.Query(ctx, `
-		SELECT x.item_id::text, x.group_id::text FROM item_modifier_groups x
-		JOIN items i ON i.id=x.item_id WHERE i.brand_id::text=$1 AND i.is_active`, brand)
+		SELECT x.item_id::text, x.group_id::text FROM catalog.item_modifier_groups x
+		JOIN catalog.items i ON i.id=x.item_id WHERE i.brand_id=$1::bigint AND i.is_active`, brand)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -393,7 +393,7 @@ func MenuOptions(ctx context.Context, db *pgxpool.Pool, brand string) (map[strin
 
 	groups := []groupView{}
 	idx := map[string]int{}
-	grows, err := db.Query(ctx, `SELECT id::text, name, min_select, max_select FROM modifier_groups WHERE brand_id::text=$1 ORDER BY sort_order, name`, brand)
+	grows, err := db.Query(ctx, `SELECT id::text, name, min_select, max_select FROM catalog.modifier_groups WHERE brand_id=$1::bigint ORDER BY sort_order, name`, brand)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -409,8 +409,8 @@ func MenuOptions(ctx context.Context, db *pgxpool.Pool, brand string) (map[strin
 	}
 	grows.Close()
 	mrows, err := db.Query(ctx, `
-		SELECT m.group_id::text, m.id::text, m.name, m.price FROM modifiers m JOIN modifier_groups g ON g.id=m.group_id
-		WHERE g.brand_id::text=$1 AND m.is_active ORDER BY m.sort_order, m.name`, brand)
+		SELECT m.group_id::text, m.id::text, m.name, m.price FROM catalog.modifiers m JOIN catalog.modifier_groups g ON g.id=m.group_id
+		WHERE g.brand_id=$1::bigint AND m.is_active ORDER BY m.sort_order, m.name`, brand)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -433,9 +433,9 @@ func (h *Handler) Menu(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	cats := []category{}
 	crow, err := h.DB.Query(ctx, `
-		SELECT c.id::text, c.name, c.sort_order, true, 0 FROM categories c
-		WHERE c.brand_id::text=$1 AND c.is_active
-		  AND EXISTS (SELECT 1 FROM items i WHERE i.category_id=c.id AND i.is_active)
+		SELECT c.id::text, c.name, c.sort_order, true, 0 FROM catalog.categories c
+		WHERE c.brand_id=$1::bigint AND c.is_active
+		  AND EXISTS (SELECT 1 FROM catalog.items i WHERE i.category_id=c.id AND i.is_active)
 		ORDER BY c.sort_order, c.name`, brandID(r))
 	if err != nil {
 		httpx.Fail(w, err)
@@ -456,10 +456,10 @@ func (h *Handler) Menu(w http.ResponseWriter, r *http.Request) {
 	irow, err := h.DB.Query(ctx, `
 		SELECT i.id::text, i.category_id::text, i.name, i.food_type,
 		       COALESCE(oi.price, i.price), COALESCE(oi.is_available,true), i.outside_gst, i.sold_by
-		FROM items i
-		JOIN categories c ON c.id=i.category_id AND c.is_active
-		LEFT JOIN outlet_items oi ON oi.item_id=i.id AND oi.outlet_id::text=$2
-		WHERE i.brand_id::text=$1 AND i.is_active
+		FROM catalog.items i
+		JOIN catalog.categories c ON c.id=i.category_id AND c.is_active
+		LEFT JOIN catalog.outlet_items oi ON oi.item_id=i.id AND oi.outlet_id=$2::bigint
+		WHERE i.brand_id=$1::bigint AND i.is_active
 		ORDER BY i.sort_order, i.name`, brandID(r), auth.OutletID(ctx))
 	if err != nil {
 		httpx.Fail(w, err)

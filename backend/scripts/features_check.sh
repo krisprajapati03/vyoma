@@ -171,7 +171,7 @@ rm -f .fc_hdr
 call $OWNER GET /items; node -e "const a=JSON.parse(require('fs').readFileSync('$OUT','utf8'));process.exit(a.find(i=>i.name==='Feat Pizza').image===''?0:1)" && ok "an item without a photo has an empty link" || bad "pizza should have no photo"
 expect "owner removes the photo" 204 $OWNER DELETE /items/$TEA/image
 CODE=$(curl -s -o $OUT -w "%{http_code}" "$B$IMGURL"); eq "removed photo gives 404" "$CODE" 404
-CODE=$(curl -s -o $OUT -w "%{http_code}" "$B/api/public/items/00000000-0000-0000-0000-000000000000/image"); eq "unknown item photo gives 404" "$CODE" 404
+CODE=$(curl -s -o $OUT -w "%{http_code}" "$B/api/public/items/999999999/image"); eq "unknown item photo gives 404" "$CODE" 404
 echo; echo "passed=$pass failed=$fail"
 rm -f $OUT
 [ $fail -eq 0 ]

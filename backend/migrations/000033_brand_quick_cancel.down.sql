@@ -1,1 +1,0 @@
-ALTER TABLE brands DROP COLUMN IF EXISTS quick_cancel;

@@ -18,7 +18,7 @@ type teamUser struct {
 }
 
 func (h *Handler) ListTeam(w http.ResponseWriter, r *http.Request) {
-	rows, err := h.DB.Query(r.Context(), `SELECT id::text, name, email, role, is_active, created_at FROM crm_users ORDER BY is_active DESC, name`)
+	rows, err := h.DB.Query(r.Context(), `SELECT id::text, name, email, role, is_active, created_at FROM crm.users ORDER BY is_active DESC, name`)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -72,7 +72,7 @@ func (h *Handler) CreateTeamUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var id string
-	err = h.DB.QueryRow(r.Context(), `INSERT INTO crm_users (name, email, password_hash, role) VALUES ($1,$2,$3,$4) RETURNING id::text`,
+	err = h.DB.QueryRow(r.Context(), `INSERT INTO crm.users (name, email, password_hash, role) VALUES ($1,$2,$3,$4) RETURNING id::text`,
 		in.Name, in.Email, hash, in.Role).Scan(&id)
 	if err != nil {
 		httpx.Fail(w, err)
@@ -85,7 +85,7 @@ func (h *Handler) CreateTeamUser(w http.ResponseWriter, r *http.Request) {
 // activeAdmins counts active super admins other than the given user.
 func (h *Handler) otherAdmins(r *http.Request, except string) int {
 	var n int
-	_ = h.DB.QueryRow(r.Context(), `SELECT count(*) FROM crm_users WHERE role='super_admin' AND is_active AND id::text<>$1`, except).Scan(&n)
+	_ = h.DB.QueryRow(r.Context(), `SELECT count(*) FROM crm.users WHERE role='super_admin' AND is_active AND id::text<>$1`, except).Scan(&n)
 	return n
 }
 
@@ -104,7 +104,7 @@ func (h *Handler) UpdateTeamUser(w http.ResponseWriter, r *http.Request) {
 	}
 	var oldRole string
 	var oldActive bool
-	if err := h.DB.QueryRow(r.Context(), `SELECT role, is_active FROM crm_users WHERE id::text=$1`, id).Scan(&oldRole, &oldActive); err != nil {
+	if err := h.DB.QueryRow(r.Context(), `SELECT role, is_active FROM crm.users WHERE id=$1::bigint`, id).Scan(&oldRole, &oldActive); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -131,12 +131,12 @@ func (h *Handler) UpdateTeamUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
-	if _, err := tx.Exec(r.Context(), `UPDATE crm_users SET name=$2, email=$3, role=$4, is_active=$5 WHERE id::text=$1`, id, in.Name, in.Email, in.Role, active); err != nil {
+	if _, err := tx.Exec(r.Context(), `UPDATE crm.users SET name=$2, email=$3, role=$4, is_active=$5 WHERE id=$1::bigint`, id, in.Name, in.Email, in.Role, active); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
 	if !active {
-		if _, err := tx.Exec(r.Context(), `UPDATE refresh_tokens SET revoked_at=now() WHERE subject_type='crm_user' AND subject_id::text=$1 AND revoked_at IS NULL`, id); err != nil {
+		if _, err := tx.Exec(r.Context(), `UPDATE core.refresh_tokens SET revoked_at=now() WHERE subject_type='crm_user' AND subject_id=$1::bigint AND revoked_at IS NULL`, id); err != nil {
 			httpx.Fail(w, err)
 			return
 		}
@@ -171,11 +171,11 @@ func (h *Handler) ResetTeamPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(r.Context())
 	var email string
-	if err := tx.QueryRow(r.Context(), `UPDATE crm_users SET password_hash=$2 WHERE id::text=$1 RETURNING email`, id, hash).Scan(&email); err != nil {
+	if err := tx.QueryRow(r.Context(), `UPDATE crm.users SET password_hash=$2 WHERE id=$1::bigint RETURNING email`, id, hash).Scan(&email); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
-	if _, err := tx.Exec(r.Context(), `UPDATE refresh_tokens SET revoked_at=now() WHERE subject_type='crm_user' AND subject_id::text=$1 AND revoked_at IS NULL`, id); err != nil {
+	if _, err := tx.Exec(r.Context(), `UPDATE core.refresh_tokens SET revoked_at=now() WHERE subject_type='crm_user' AND subject_id=$1::bigint AND revoked_at IS NULL`, id); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -205,7 +205,7 @@ func (h *Handler) ChangeOwnPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	me := actorOf(r).ID
 	var hash string
-	if err := h.DB.QueryRow(r.Context(), `SELECT password_hash FROM crm_users WHERE id::text=$1`, me).Scan(&hash); err != nil {
+	if err := h.DB.QueryRow(r.Context(), `SELECT password_hash FROM crm.users WHERE id=$1::bigint`, me).Scan(&hash); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -218,7 +218,7 @@ func (h *Handler) ChangeOwnPassword(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, err)
 		return
 	}
-	if _, err := h.DB.Exec(r.Context(), `UPDATE crm_users SET password_hash=$2 WHERE id::text=$1`, me, nh); err != nil {
+	if _, err := h.DB.Exec(r.Context(), `UPDATE crm.users SET password_hash=$2 WHERE id=$1::bigint`, me, nh); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -243,7 +243,7 @@ func (h *Handler) ListAudit(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	user, action, entity, search := q.Get("user_id"), clean(q.Get("action")), clean(q.Get("entity")), clean(q.Get("q"))
 	from, to := q.Get("from"), q.Get("to")
-	if user != "" && !httpx.IsUUID(user) {
+	if user != "" && !httpx.IsID(user) {
 		bad(w, "invalid user")
 		return
 	}
@@ -263,13 +263,13 @@ func (h *Handler) ListAudit(w http.ResponseWriter, r *http.Request) {
 		  AND ($6='' OR (a.created_at AT TIME ZONE 'Asia/Kolkata')::date <= $6::date)`
 	args := []any{user, likeOrEmpty(action), entity, likeOrEmpty(search), from, to}
 	var total int
-	if err := h.DB.QueryRow(r.Context(), `SELECT count(*) FROM crm_audit_logs a`+where, args...).Scan(&total); err != nil {
+	if err := h.DB.QueryRow(r.Context(), `SELECT count(*) FROM crm.audit_logs a`+where, args...).Scan(&total); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
 	rows, err := h.DB.Query(r.Context(), `
 		SELECT a.id, a.crm_user_id::text, COALESCE(u.name,'System'), a.action, COALESCE(a.entity,''), COALESCE(a.entity_id,''), a.meta, a.created_at
-		FROM crm_audit_logs a LEFT JOIN crm_users u ON u.id=a.crm_user_id`+where+`
+		FROM crm.audit_logs a LEFT JOIN crm.users u ON u.id=a.crm_user_id`+where+`
 		ORDER BY a.id DESC LIMIT $7 OFFSET $8`, append(args, limit, offset)...)
 	if err != nil {
 		httpx.Fail(w, err)

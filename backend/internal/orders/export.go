@@ -22,7 +22,7 @@ func Estimate(ctx context.Context, db *pgxpool.Pool, orderID string) (*billing.R
 	var ts taxSettings
 	if err := db.QueryRow(ctx, `
 		SELECT ou.tax_mode, ou.price_mode, ou.gst_rate_bp, ou.service_charge_bp
-		FROM orders o JOIN outlets ou ON ou.id=o.outlet_id WHERE o.id::text=$1`, orderID).Scan(&ts.TaxMode, &ts.PriceMode, &ts.RateBP, &ts.ServiceBP); err != nil {
+		FROM pos.orders o JOIN core.outlets ou ON ou.id=o.outlet_id WHERE o.id=$1::bigint`, orderID).Scan(&ts.TaxMode, &ts.PriceMode, &ts.RateBP, &ts.ServiceBP); err != nil {
 		return nil, err
 	}
 	res, err := calcOrder(ctx, db, orderID, ts, "", 0, 0)

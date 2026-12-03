@@ -2,7 +2,7 @@
 //
 // Customers belong to the BRAND (found by mobile number). A customer is attached to an order by the cashier;
 // when the bill is paid the customer earns points, and points can be redeemed as a discount on the next bill.
-// Every point that moves is written to loyalty_ledger (never edited), so the balance can always be explained.
+// Every point that moves is written to loyalty.ledger (never edited), so the balance can always be explained.
 package loyalty
 
 import (
@@ -45,7 +45,7 @@ type Settings struct {
 func LoadSettings(ctx context.Context, d dbq, brandID string) (Settings, error) {
 	var s Settings
 	err := d.QueryRow(ctx, `SELECT loyalty_enabled, loyalty_earn_per_100, loyalty_point_value, loyalty_min_redeem, loyalty_max_redeem_bp
-		FROM brands WHERE id::text=$1`, brandID).Scan(&s.Enabled, &s.EarnPer100, &s.PointValue, &s.MinRedeem, &s.MaxRedeemBP)
+		FROM core.brands WHERE id=$1::bigint`, brandID).Scan(&s.Enabled, &s.EarnPer100, &s.PointValue, &s.MinRedeem, &s.MaxRedeemBP)
 	return s, err
 }
 
@@ -96,7 +96,7 @@ func Quote(ctx context.Context, d dbq, brandID, customerID string, points int64,
 		return 0, userError("the least you can redeem is %d points", s.MinRedeem)
 	}
 	var have int64
-	if err := d.QueryRow(ctx, `SELECT points FROM customers WHERE id::text=$1 AND brand_id::text=$2`, customerID, brandID).Scan(&have); err != nil {
+	if err := d.QueryRow(ctx, `SELECT points FROM loyalty.customers WHERE id=$1::bigint AND brand_id=$2::bigint`, customerID, brandID).Scan(&have); err != nil {
 		return 0, err
 	}
 	if points > have {
@@ -116,15 +116,15 @@ func Redeem(ctx context.Context, d dbq, billID, customerID string, points int64,
 		return nil
 	}
 	var left int64
-	err := d.QueryRow(ctx, `UPDATE customers SET points = points - $2 WHERE id::text=$1 AND points >= $2 RETURNING points`, customerID, points).Scan(&left)
+	err := d.QueryRow(ctx, `UPDATE loyalty.customers SET points = points - $2 WHERE id=$1::bigint AND points >= $2 RETURNING points`, customerID, points).Scan(&left)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotEnough
 	}
 	if err != nil {
 		return err
 	}
-	_, err = d.Exec(ctx, `INSERT INTO loyalty_ledger (customer_id, bill_id, kind, points, balance_after, created_by)
-		VALUES ($1::uuid, $2::uuid, 'redeem', $3, $4, NULLIF($5,'')::uuid)`, customerID, billID, -points, left, by)
+	_, err = d.Exec(ctx, `INSERT INTO loyalty.ledger (customer_id, bill_id, kind, points, balance_after, created_by)
+		VALUES ($1::bigint, $2::bigint, 'redeem', $3, $4, NULLIF($5,'')::bigint)`, customerID, billID, -points, left, by)
 	return err
 }
 
@@ -135,8 +135,8 @@ func EarnAfterPaid(ctx context.Context, tx pgx.Tx, orderID string) error {
 	var total int64
 	err := tx.QueryRow(ctx, `
 		SELECT o.customer_id::text, b.id::text, ou.brand_id::text, b.grand_total
-		FROM orders o JOIN bills b ON b.order_id=o.id AND b.status='paid' JOIN outlets ou ON ou.id=o.outlet_id
-		WHERE o.id::text=$1 AND o.customer_id IS NOT NULL
+		FROM pos.orders o JOIN pos.bills b ON b.order_id=o.id AND b.status='paid' JOIN core.outlets ou ON ou.id=o.outlet_id
+		WHERE o.id=$1::bigint AND o.customer_id IS NOT NULL
 		ORDER BY b.paid_at DESC LIMIT 1`, orderID).Scan(&customerID, &billID, &brandID, &total)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
@@ -154,13 +154,13 @@ func EarnAfterPaid(ctx context.Context, tx pgx.Tx, orderID string) error {
 	}
 	var balance int64
 	if err := tx.QueryRow(ctx, `
-		UPDATE customers SET points = points + $2, visits = visits + 1, total_spent = total_spent + $3, last_visit_at = now()
-		WHERE id::text=$1 RETURNING points`, customerID, earned, total).Scan(&balance); err != nil {
+		UPDATE loyalty.customers SET points = points + $2, visits = visits + 1, total_spent = total_spent + $3, last_visit_at = now()
+		WHERE id=$1::bigint RETURNING points`, customerID, earned, total).Scan(&balance); err != nil {
 		return err
 	}
 	if earned > 0 {
-		_, err = tx.Exec(ctx, `INSERT INTO loyalty_ledger (customer_id, bill_id, kind, points, balance_after)
-			VALUES ($1::uuid, $2::uuid, 'earn', $3, $4) ON CONFLICT DO NOTHING`, customerID, billID, earned, balance)
+		_, err = tx.Exec(ctx, `INSERT INTO loyalty.ledger (customer_id, bill_id, kind, points, balance_after)
+			VALUES ($1::bigint, $2::bigint, 'earn', $3, $4) ON CONFLICT DO NOTHING`, customerID, billID, earned, balance)
 	}
 	return err
 }

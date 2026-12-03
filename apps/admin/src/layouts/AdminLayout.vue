@@ -34,7 +34,7 @@ watch(() => route.path, () => { open.value = false })
   <div class="shell admin-shell">
     <header class="top">
       <button class="btn btn-ghost burger" aria-label="Menu" @click="open = !open">☰</button>
-      <strong class="brand">Admin</strong>
+      <strong class="brand">Vyoma Admin</strong>
       <span class="spacer" />
       <HeaderControls />
     </header>

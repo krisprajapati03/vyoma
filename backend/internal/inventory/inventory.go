@@ -40,8 +40,8 @@ type execer interface {
 func audit(ctx context.Context, e execer, r *http.Request, action, entity, entityID string, meta map[string]any) {
 	c := auth.FromContext(r.Context())
 	b, _ := json.Marshal(meta)
-	_, _ = e.Exec(ctx, `INSERT INTO audit_logs (brand_id, outlet_id, user_id, action, entity, entity_id, meta)
-		VALUES ($1::uuid,$2::uuid,$3::uuid,$4,$5,$6,$7::jsonb)`,
+	_, _ = e.Exec(ctx, `INSERT INTO core.audit_logs (brand_id, outlet_id, user_id, action, entity, entity_id, meta)
+		VALUES ($1::bigint,$2::bigint,$3::bigint,$4,$5,$6,$7::jsonb)`,
 		c.BrandID, auth.OutletID(r.Context()), c.Subject, action, entity, entityID, string(b))
 }
 
@@ -63,13 +63,13 @@ func validDate(s string) bool {
 // It returns the new balance. The material must belong to the outlet.
 func move(ctx context.Context, tx pgx.Tx, outlet, material, typ string, qty float64, refType, refID, reason, userID string) (float64, error) {
 	var bal float64
-	err := tx.QueryRow(ctx, `UPDATE inv_materials SET current_stock = current_stock + $3::numeric
-		WHERE id=$1::uuid AND outlet_id=$2::uuid RETURNING current_stock::float8`, material, outlet, qty).Scan(&bal)
+	err := tx.QueryRow(ctx, `UPDATE inventory.materials SET current_stock = current_stock + $3::numeric
+		WHERE id=$1::bigint AND outlet_id=$2::bigint RETURNING current_stock::float8`, material, outlet, qty).Scan(&bal)
 	if err != nil {
 		return 0, err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO inv_movements (outlet_id, material_id, type, quantity, balance_after, ref_type, ref_id, reason, created_by)
-		VALUES ($1::uuid,$2::uuid,$3,$4::numeric,$5::numeric,NULLIF($6,''),NULLIF($7,'')::uuid,NULLIF($8,''),NULLIF($9,'')::uuid)`,
+	_, err = tx.Exec(ctx, `INSERT INTO inventory.movements (outlet_id, material_id, type, quantity, balance_after, ref_type, ref_id, reason, created_by)
+		VALUES ($1::bigint,$2::bigint,$3,$4::numeric,$5::numeric,NULLIF($6,''),NULLIF($7,'')::bigint,NULLIF($8,''),NULLIF($9,'')::bigint)`,
 		outlet, material, typ, qty, bal, refType, refID, reason, userID)
 	return bal, err
 }
@@ -97,8 +97,8 @@ const materialCols = `m.id::text, m.name, m.unit, COALESCE(m.display_unit,''), m
 func (h *Handler) listMaterials(w http.ResponseWriter, r *http.Request, lowOnly bool) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	low := lowOnly || r.URL.Query().Get("low") == "1"
-	rows, err := h.DB.Query(r.Context(), `SELECT `+materialCols+` FROM inv_materials m
-		WHERE m.outlet_id::text=$1 AND m.is_active
+	rows, err := h.DB.Query(r.Context(), `SELECT `+materialCols+` FROM inventory.materials m
+		WHERE m.outlet_id=$1::bigint AND m.is_active
 		  AND ($2='' OR m.name ILIKE '%'||$2||'%') AND (NOT $3 OR m.current_stock <= m.min_stock)
 		ORDER BY m.name`, auth.OutletID(r.Context()), q, low)
 	if err != nil {
@@ -173,8 +173,8 @@ func (h *Handler) CreateMaterial(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(r.Context())
 	var id string
-	err = tx.QueryRow(r.Context(), `INSERT INTO inv_materials (outlet_id, name, unit, display_unit, min_stock, cost_per_unit)
-		VALUES ($1::uuid,$2,$3,NULLIF($4,''),$5::numeric,$6) RETURNING id::text`,
+	err = tx.QueryRow(r.Context(), `INSERT INTO inventory.materials (outlet_id, name, unit, display_unit, min_stock, cost_per_unit)
+		VALUES ($1::bigint,$2,$3,NULLIF($4,''),$5::numeric,$6) RETURNING id::text`,
 		outlet, in.Name, in.Unit, in.DisplayUnit, in.MinStock, in.CostPerUnit).Scan(&id)
 	if err != nil {
 		httpx.Fail(w, err)
@@ -203,8 +203,8 @@ func (h *Handler) UpdateMaterial(w http.ResponseWriter, r *http.Request) {
 	if !httpx.Decode(w, r, &in) || !in.valid(w, false) {
 		return
 	}
-	tag, err := h.DB.Exec(r.Context(), `UPDATE inv_materials SET name=$3, unit=$4, display_unit=NULLIF($5,''), min_stock=$6::numeric, cost_per_unit=$7
-		WHERE id=$1::uuid AND outlet_id::text=$2 AND is_active`,
+	tag, err := h.DB.Exec(r.Context(), `UPDATE inventory.materials SET name=$3, unit=$4, display_unit=NULLIF($5,''), min_stock=$6::numeric, cost_per_unit=$7
+		WHERE id=$1::bigint AND outlet_id=$2::bigint AND is_active`,
 		id, auth.OutletID(r.Context()), in.Name, in.Unit, in.DisplayUnit, in.MinStock, in.CostPerUnit)
 	if err != nil {
 		httpx.Fail(w, err)
@@ -230,7 +230,7 @@ func (h *Handler) DeleteMaterial(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
-	tag, err := tx.Exec(r.Context(), `UPDATE inv_materials SET is_active=false WHERE id=$1::uuid AND outlet_id::text=$2 AND is_active`, id, outlet)
+	tag, err := tx.Exec(r.Context(), `UPDATE inventory.materials SET is_active=false WHERE id=$1::bigint AND outlet_id=$2::bigint AND is_active`, id, outlet)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -240,7 +240,7 @@ func (h *Handler) DeleteMaterial(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// a removed material must not keep deducting stock through recipes
-	if _, err = tx.Exec(r.Context(), `DELETE FROM inv_recipe_lines WHERE material_id=$1::uuid`, id); err != nil {
+	if _, err = tx.Exec(r.Context(), `DELETE FROM inventory.recipe_lines WHERE material_id=$1::bigint`, id); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -315,7 +315,7 @@ func (h *Handler) applyMove(w http.ResponseWriter, r *http.Request, id, typ stri
 	}
 	defer tx.Rollback(r.Context())
 	var cur float64
-	if err = tx.QueryRow(r.Context(), `SELECT current_stock::float8 FROM inv_materials WHERE id=$1::uuid AND outlet_id::text=$2 AND is_active FOR UPDATE`, id, outlet).Scan(&cur); err != nil {
+	if err = tx.QueryRow(r.Context(), `SELECT current_stock::float8 FROM inventory.materials WHERE id=$1::bigint AND outlet_id=$2::bigint AND is_active FOR UPDATE`, id, outlet).Scan(&cur); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -343,7 +343,7 @@ func (h *Handler) Valuation(w http.ResponseWriter, r *http.Request) {
 	var n, low, neg int
 	err := h.DB.QueryRow(r.Context(), `SELECT COALESCE(sum(round(GREATEST(current_stock,0)*cost_per_unit)),0)::bigint, count(*),
 		count(*) FILTER (WHERE current_stock <= min_stock), count(*) FILTER (WHERE current_stock < 0)
-		FROM inv_materials WHERE outlet_id::text=$1 AND is_active`, auth.OutletID(r.Context())).Scan(&total, &n, &low, &neg)
+		FROM inventory.materials WHERE outlet_id=$1::bigint AND is_active`, auth.OutletID(r.Context())).Scan(&total, &n, &low, &neg)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -371,7 +371,7 @@ type movement struct {
 func (h *Handler) Movements(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	mat, typ, from, to := q.Get("material_id"), q.Get("type"), q.Get("from"), q.Get("to")
-	if mat != "" && !httpx.IsUUID(mat) {
+	if mat != "" && !httpx.IsID(mat) {
 		httpx.Error(w, http.StatusBadRequest, "invalid material")
 		return
 	}
@@ -397,8 +397,8 @@ func (h *Handler) Movements(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, err := h.DB.Query(r.Context(), `SELECT v.id::text, v.material_id::text, m.name, m.unit, v.type, v.quantity::float8, v.balance_after::float8,
 		COALESCE(v.ref_type,''), COALESCE(v.ref_id::text,''), COALESCE(v.reason,''), COALESCE(u.name,''), v.created_at::text
-		FROM inv_movements v JOIN inv_materials m ON m.id=v.material_id LEFT JOIN users u ON u.id=v.created_by
-		WHERE v.outlet_id::text=$1 AND ($2='' OR v.material_id::text=$2) AND ($3='' OR v.type=$3)
+		FROM inventory.movements v JOIN inventory.materials m ON m.id=v.material_id LEFT JOIN core.users u ON u.id=v.created_by
+		WHERE v.outlet_id=$1::bigint AND ($2='' OR v.material_id::text=$2) AND ($3='' OR v.type=$3)
 		  AND ($4='' OR (v.created_at AT TIME ZONE 'Asia/Kolkata')::date >= $4::date)
 		  AND ($5='' OR (v.created_at AT TIME ZONE 'Asia/Kolkata')::date <= $5::date)
 		ORDER BY v.created_at DESC, v.id LIMIT $6 OFFSET $7`, auth.OutletID(r.Context()), mat, typ, from, to, limit, offset)

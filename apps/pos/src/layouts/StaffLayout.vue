@@ -19,7 +19,7 @@ const shift = useShift()
 const showShift = ref(false)
 const showPrint = ref(false)
 
-const titles = { '/pos': 'POS', '/waiter': 'Waiter', '/kitchen': 'Kitchen' }
+const titles = { '/pos': 'Vyoma POS', '/waiter': 'Vyoma Waiter', '/kitchen': 'Vyoma Kitchen' }
 const hasShift = computed(() => auth.can('shift.manage'))
 
 onMounted(() => {
@@ -37,7 +37,7 @@ function beforeLogout() {
 <template>
   <div class="shell">
     <header class="top">
-      <strong class="brand">{{ titles[route.path] || 'POS' }}</strong>
+      <strong class="brand">{{ titles[route.path] || 'Vyoma POS' }}</strong>
       <button v-if="hasShift" class="btn btn-sm" :class="shift.isOpen ? 'btn-outline' : ''" @click="showShift = true">
         <span class="lbl-long">{{ shift.isOpen ? 'Shift open' : 'Open shift' }}</span><span class="lbl-short">Shift</span>
       </button>

@@ -29,13 +29,13 @@ func (h *Handler) Staff(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.DB.Query(r.Context(), `
 		WITH o AS (
 			SELECT ord.created_by u, count(*) orders, sum(b.grand_total) sales, sum(b.discount_amount) disc
-			FROM bills b JOIN orders ord ON ord.id = b.order_id WHERE`+billWhere+`GROUP BY 1),
+			FROM pos.bills b JOIN pos.orders ord ON ord.id = b.order_id WHERE`+billWhere+`GROUP BY 1),
 		g AS (
-			SELECT b.generated_by u, count(*) bills, sum(b.grand_total) billed FROM bills b WHERE`+billWhere+`GROUP BY 1)
+			SELECT b.generated_by u, count(*) bills, sum(b.grand_total) billed FROM pos.bills b WHERE`+billWhere+`GROUP BY 1)
 		SELECT COALESCE(o.u, g.u)::text, COALESCE(us.name, 'Unknown'),
 		       COALESCE(o.orders, 0), COALESCE(o.sales, 0), COALESCE(o.disc, 0), COALESCE(g.bills, 0), COALESCE(g.billed, 0)
 		FROM o FULL JOIN g ON o.u = g.u
-		LEFT JOIN users us ON us.id = COALESCE(o.u, g.u)
+		LEFT JOIN core.users us ON us.id = COALESCE(o.u, g.u)
 		ORDER BY COALESCE(o.sales, 0) DESC, COALESCE(g.billed, 0) DESC, 2`, auth.OutletID(r.Context()), d.FromS(), d.ToS())
 	if err != nil {
 		httpx.Fail(w, err)
@@ -106,11 +106,11 @@ func (h *Handler) Shifts(w http.ResponseWriter, r *http.Request) {
 		SELECT s.id::text, COALESCE(uo.name, ''), COALESCE(uc.name, ''), s.opened_at, s.closed_at, s.opening_cash, s.closing_cash,
 		       COALESCE(sum(p.amount) FILTER (WHERE p.method = 'cash'), 0), COALESCE(sum(p.amount) FILTER (WHERE p.method = 'upi'), 0),
 		       COALESCE(sum(p.amount) FILTER (WHERE p.method = 'card'), 0), COALESCE(sum(p.amount) FILTER (WHERE p.method = 'other'), 0)
-		FROM shifts s
-		LEFT JOIN users uo ON uo.id = s.opened_by
-		LEFT JOIN users uc ON uc.id = s.closed_by
-		LEFT JOIN payments p ON p.shift_id = s.id AND EXISTS (SELECT 1 FROM bills b WHERE b.id = p.bill_id AND b.status = 'paid')
-		WHERE s.outlet_id = $1::uuid AND (s.opened_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date
+		FROM pos.shifts s
+		LEFT JOIN core.users uo ON uo.id = s.opened_by
+		LEFT JOIN core.users uc ON uc.id = s.closed_by
+		LEFT JOIN pos.payments p ON p.shift_id = s.id AND EXISTS (SELECT 1 FROM pos.bills b WHERE b.id = p.bill_id AND b.status = 'paid')
+		WHERE s.outlet_id = $1::bigint AND (s.opened_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date
 		GROUP BY s.id, uo.name, uc.name ORDER BY s.opened_at`, auth.OutletID(r.Context()), d.FromS(), d.ToS())
 	if err != nil {
 		httpx.Fail(w, err)
@@ -188,9 +188,9 @@ func (h *Handler) Discounts(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.DB.Query(r.Context(), `
 		SELECT b.invoice_no, b.paid_at, COALESCE(ud.name, ug.name, 'Not recorded'), COALESCE(b.discount_type, ''),
 		       b.discount_value, b.discount_amount, b.subtotal, b.grand_total
-		FROM bills b
-		LEFT JOIN users ud ON ud.id = b.discount_by
-		LEFT JOIN users ug ON ug.id = b.generated_by
+		FROM pos.bills b
+		LEFT JOIN core.users ud ON ud.id = b.discount_by
+		LEFT JOIN core.users ug ON ug.id = b.generated_by
 		WHERE`+billWhere+`AND b.discount_amount > 0 ORDER BY b.paid_at, b.invoice_no`, auth.OutletID(r.Context()), d.FromS(), d.ToS())
 	if err != nil {
 		httpx.Fail(w, err)
@@ -254,14 +254,14 @@ func (h *Handler) Profit(w http.ResponseWriter, r *http.Request) {
 	}
 	outlet, ctx := auth.OutletID(r.Context()), r.Context()
 	var taxable, nonGST, bills int64
-	if err := h.DB.QueryRow(ctx, `SELECT count(*), COALESCE(sum(b.taxable_value), 0), COALESCE(sum(b.non_gst_amount), 0) FROM bills b WHERE`+billWhere,
+	if err := h.DB.QueryRow(ctx, `SELECT count(*), COALESCE(sum(b.taxable_value), 0), COALESCE(sum(b.non_gst_amount), 0) FROM pos.bills b WHERE`+billWhere,
 		outlet, d.FromS(), d.ToS()).Scan(&bills, &taxable, &nonGST); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
 	// the expenses tables belong to the HR module; tolerate them not being deployed yet
 	var have bool
-	if err := h.DB.QueryRow(ctx, `SELECT to_regclass('public.expenses') IS NOT NULL AND to_regclass('public.expense_categories') IS NOT NULL`).Scan(&have); err != nil {
+	if err := h.DB.QueryRow(ctx, `SELECT to_regclass('finance.expenses') IS NOT NULL AND to_regclass('finance.expense_categories') IS NOT NULL`).Scan(&have); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -270,8 +270,8 @@ func (h *Handler) Profit(w http.ResponseWriter, r *http.Request) {
 	if have {
 		rows, err := h.DB.Query(ctx, `
 			SELECT COALESCE(c.name, 'Uncategorised'), count(*), sum(e.amount)
-			FROM expenses e LEFT JOIN expense_categories c ON c.id = e.category_id
-			WHERE e.outlet_id = $1::uuid AND e.expense_date BETWEEN $2::date AND $3::date
+			FROM finance.expenses e LEFT JOIN finance.expense_categories c ON c.id = e.category_id
+			WHERE e.outlet_id = $1::bigint AND e.expense_date BETWEEN $2::date AND $3::date
 			GROUP BY 1 ORDER BY 3 DESC, 1`, outlet, d.FromS(), d.ToS())
 		if err != nil {
 			httpx.Fail(w, err)

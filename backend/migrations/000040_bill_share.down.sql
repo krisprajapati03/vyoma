@@ -1,1 +1,0 @@
-ALTER TABLE bills DROP COLUMN IF EXISTS share_token;

@@ -43,13 +43,13 @@ func (h *Handler) PutSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	c := auth.FromContext(r.Context())
 	if _, err := h.DB.Exec(r.Context(), `
-		UPDATE brands SET loyalty_enabled=$2, loyalty_earn_per_100=$3, loyalty_point_value=$4, loyalty_min_redeem=$5, loyalty_max_redeem_bp=$6
-		WHERE id::text=$1`, c.BrandID, in.Enabled, in.EarnPer100, in.PointValue, in.MinRedeem, in.MaxRedeemBP); err != nil {
+		UPDATE core.brands SET loyalty_enabled=$2, loyalty_earn_per_100=$3, loyalty_point_value=$4, loyalty_min_redeem=$5, loyalty_max_redeem_bp=$6
+		WHERE id=$1::bigint`, c.BrandID, in.Enabled, in.EarnPer100, in.PointValue, in.MinRedeem, in.MaxRedeemBP); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
-	_, _ = h.DB.Exec(r.Context(), `INSERT INTO audit_logs (brand_id, outlet_id, user_id, action, entity, entity_id, meta)
-		VALUES ($1::uuid, NULLIF($2,'')::uuid, $3::uuid, 'loyalty.settings', 'brand', $1, $4)`,
+	_, _ = h.DB.Exec(r.Context(), `INSERT INTO core.audit_logs (brand_id, outlet_id, user_id, action, entity, entity_id, meta)
+		VALUES ($1::bigint, NULLIF($2,'')::bigint, $3::bigint, 'loyalty.settings', 'brand', $1, $4)`,
 		c.BrandID, auth.OutletID(r.Context()), c.Subject, in)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -86,7 +86,7 @@ func (h *Handler) Lookup(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, err)
 		return
 	}
-	c, err := scanCustomer(h.DB.QueryRow(r.Context(), `SELECT `+customerCols+` FROM customers WHERE brand_id::text=$1 AND phone=$2`, brandOf(r), phone))
+	c, err := scanCustomer(h.DB.QueryRow(r.Context(), `SELECT `+customerCols+` FROM loyalty.customers WHERE brand_id=$1::bigint AND phone=$2`, brandOf(r), phone))
 	if err == pgx.ErrNoRows {
 		httpx.JSON(w, http.StatusOK, map[string]any{"found": false, "phone": phone, "settings": s})
 		return
@@ -110,8 +110,8 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		limit = v
 	}
 	rows, err := h.DB.Query(r.Context(), `
-		SELECT `+customerCols+` FROM customers
-		WHERE brand_id::text=$1 AND ($2='' OR phone LIKE '%'||$2||'%' OR name ILIKE '%'||$2||'%')
+		SELECT `+customerCols+` FROM loyalty.customers
+		WHERE brand_id=$1::bigint AND ($2='' OR phone LIKE '%'||$2||'%' OR name ILIKE '%'||$2||'%')
 		ORDER BY last_visit_at DESC NULLS LAST, created_at DESC LIMIT $3`, brandOf(r), q, limit)
 	if err != nil {
 		httpx.Fail(w, err)
@@ -129,7 +129,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	}
 	rows.Close()
 	var total, pointsOut int64
-	_ = h.DB.QueryRow(r.Context(), `SELECT count(*), COALESCE(sum(points),0) FROM customers WHERE brand_id::text=$1`, brandOf(r)).Scan(&total, &pointsOut)
+	_ = h.DB.QueryRow(r.Context(), `SELECT count(*), COALESCE(sum(points),0) FROM loyalty.customers WHERE brand_id=$1::bigint`, brandOf(r)).Scan(&total, &pointsOut)
 	httpx.JSON(w, http.StatusOK, map[string]any{"customers": out, "total": total, "points_outstanding": pointsOut})
 }
 
@@ -147,14 +147,14 @@ func (h *Handler) Ledger(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	c, err := scanCustomer(h.DB.QueryRow(r.Context(), `SELECT `+customerCols+` FROM customers WHERE id::text=$1 AND brand_id::text=$2`, id, brandOf(r)))
+	c, err := scanCustomer(h.DB.QueryRow(r.Context(), `SELECT `+customerCols+` FROM loyalty.customers WHERE id=$1::bigint AND brand_id=$2::bigint`, id, brandOf(r)))
 	if err != nil {
 		httpx.Fail(w, err)
 		return
 	}
 	rows, err := h.DB.Query(r.Context(), `
 		SELECT l.kind, l.points, l.balance_after, COALESCE(l.note,''), COALESCE(b.invoice_no,''), l.created_at
-		FROM loyalty_ledger l LEFT JOIN bills b ON b.id=l.bill_id WHERE l.customer_id::text=$1 ORDER BY l.created_at DESC LIMIT 200`, id)
+		FROM loyalty.ledger l LEFT JOIN pos.bills b ON b.id=l.bill_id WHERE l.customer_id=$1::bigint ORDER BY l.created_at DESC LIMIT 200`, id)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -206,7 +206,7 @@ func (h *Handler) Adjust(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(r.Context())
 	var left int64
-	err = tx.QueryRow(r.Context(), `UPDATE customers SET points = points + $3 WHERE id::text=$1 AND brand_id::text=$2 AND points + $3 >= 0 RETURNING points`,
+	err = tx.QueryRow(r.Context(), `UPDATE loyalty.customers SET points = points + $3 WHERE id=$1::bigint AND brand_id=$2::bigint AND points + $3 >= 0 RETURNING points`,
 		id, c.BrandID, in.Points).Scan(&left)
 	if err == pgx.ErrNoRows {
 		httpx.Error(w, http.StatusConflict, "the customer does not have that many points")
@@ -216,13 +216,13 @@ func (h *Handler) Adjust(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, err)
 		return
 	}
-	if _, err := tx.Exec(r.Context(), `INSERT INTO loyalty_ledger (customer_id, kind, points, balance_after, note, created_by)
-		VALUES ($1::uuid,'adjust',$2,$3,$4,$5::uuid)`, id, in.Points, left, in.Note, c.Subject); err != nil {
+	if _, err := tx.Exec(r.Context(), `INSERT INTO loyalty.ledger (customer_id, kind, points, balance_after, note, created_by)
+		VALUES ($1::bigint,'adjust',$2,$3,$4,$5::bigint)`, id, in.Points, left, in.Note, c.Subject); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
-	_, _ = tx.Exec(r.Context(), `INSERT INTO audit_logs (brand_id, outlet_id, user_id, action, entity, entity_id, meta)
-		VALUES ($1::uuid, NULLIF($2,'')::uuid, $3::uuid, 'loyalty.adjust', 'customer', $4, $5)`,
+	_, _ = tx.Exec(r.Context(), `INSERT INTO core.audit_logs (brand_id, outlet_id, user_id, action, entity, entity_id, meta)
+		VALUES ($1::bigint, NULLIF($2,'')::bigint, $3::bigint, 'loyalty.adjust', 'customer', $4, $5)`,
 		c.BrandID, auth.OutletID(r.Context()), c.Subject, id, map[string]any{"points": in.Points, "note": in.Note})
 	if err := tx.Commit(r.Context()); err != nil {
 		httpx.Fail(w, err)
@@ -266,7 +266,7 @@ func (h *Handler) Attach(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(r.Context())
 	var status string
-	if err := tx.QueryRow(r.Context(), `SELECT status FROM orders WHERE id::text=$1 AND outlet_id::text=$2 FOR UPDATE`, oid, outlet).Scan(&status); err != nil {
+	if err := tx.QueryRow(r.Context(), `SELECT status FROM pos.orders WHERE id=$1::bigint AND outlet_id=$2::bigint FOR UPDATE`, oid, outlet).Scan(&status); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -276,19 +276,19 @@ func (h *Handler) Attach(w http.ResponseWriter, r *http.Request) {
 	}
 	var cid string
 	err = tx.QueryRow(r.Context(), `
-		INSERT INTO customers (brand_id, phone, name) VALUES ($1::uuid, $2, NULLIF($3,''))
+		INSERT INTO loyalty.customers (brand_id, phone, name) VALUES ($1::bigint, $2, NULLIF($3,''))
 		ON CONFLICT (brand_id, phone) DO UPDATE SET name = COALESCE(NULLIF($3,''), customers.name)
 		RETURNING id::text`, c.BrandID, phone, in.Name).Scan(&cid)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
 	}
-	if _, err := tx.Exec(r.Context(), `UPDATE orders SET customer_id=$2::uuid, customer_phone=$3,
-		customer_name=COALESCE((SELECT name FROM customers WHERE id=$2::uuid), customer_name) WHERE id::text=$1`, oid, cid, phone); err != nil {
+	if _, err := tx.Exec(r.Context(), `UPDATE pos.orders SET customer_id=$2::bigint, customer_phone=$3,
+		customer_name=COALESCE((SELECT name FROM loyalty.customers WHERE id=$2::bigint), customer_name) WHERE id=$1::bigint`, oid, cid, phone); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
-	cust, err := scanCustomer(tx.QueryRow(r.Context(), `SELECT `+customerCols+` FROM customers WHERE id::text=$1`, cid))
+	cust, err := scanCustomer(tx.QueryRow(r.Context(), `SELECT `+customerCols+` FROM loyalty.customers WHERE id=$1::bigint`, cid))
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -315,7 +315,7 @@ func (h *Handler) Detach(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(r.Context())
 	var status string
-	if err := tx.QueryRow(r.Context(), `SELECT status FROM orders WHERE id::text=$1 AND outlet_id::text=$2 FOR UPDATE`, oid, outlet).Scan(&status); err != nil {
+	if err := tx.QueryRow(r.Context(), `SELECT status FROM pos.orders WHERE id=$1::bigint AND outlet_id=$2::bigint FOR UPDATE`, oid, outlet).Scan(&status); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -323,11 +323,11 @@ func (h *Handler) Detach(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusConflict, "this order is already closed")
 		return
 	}
-	if _, err := tx.Exec(r.Context(), `UPDATE orders SET customer_id=NULL WHERE id::text=$1`, oid); err != nil {
+	if _, err := tx.Exec(r.Context(), `UPDATE pos.orders SET customer_id=NULL WHERE id=$1::bigint`, oid); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
-	if _, err := tx.Exec(r.Context(), `UPDATE bills SET loyalty_points=0, loyalty_amount=0 WHERE order_id::text=$1 AND status='unpaid' AND loyalty_points > 0`, oid); err != nil {
+	if _, err := tx.Exec(r.Context(), `UPDATE pos.bills SET loyalty_points=0, loyalty_amount=0 WHERE order_id=$1::bigint AND status='unpaid' AND loyalty_points > 0`, oid); err != nil {
 		httpx.Fail(w, err)
 		return
 	}

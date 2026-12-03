@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crew/online-pos/backend/internal/httpx"
 	"github.com/crew/online-pos/backend/internal/notify"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -172,8 +173,8 @@ func loadOrder(ctx context.Context, d dbq, outletID, orderID string) (*OrderView
 	err := d.QueryRow(ctx, `
 		SELECT o.id::text, o.order_no, o.order_type, o.source, o.status, o.table_id::text, COALESCE(t.name,''),
 		       COALESCE(o.customer_name,''), o.created_at, o.bill_requested_at IS NOT NULL
-		FROM orders o LEFT JOIN dining_tables t ON t.id=o.table_id
-		WHERE o.id::text=$1 AND o.outlet_id::text=$2`, orderID, outletID).
+		FROM pos.orders o LEFT JOIN catalog.dining_tables t ON t.id=o.table_id
+		WHERE o.id=$1::bigint AND o.outlet_id=$2::bigint`, orderID, outletID).
 		Scan(&o.ID, &o.No, &o.Type, &o.Source, &o.Status, &o.TableID, &tableName, &o.CustomerName, &o.CreatedAt, &o.BillRequested)
 	if err != nil {
 		return nil, err
@@ -181,7 +182,7 @@ func loadOrder(ctx context.Context, d dbq, outletID, orderID string) (*OrderView
 	o.TableName = tableName
 	o.Label = label(o.Type, tableName, o.No)
 
-	krows, err := d.Query(ctx, `SELECT id::text, kot_no, status, source, created_at FROM kots WHERE order_id::text=$1 ORDER BY created_at, kot_no`, orderID)
+	krows, err := d.Query(ctx, `SELECT id::text, kot_no, status, source, created_at FROM pos.kots WHERE order_id=$1::bigint ORDER BY created_at, kot_no`, orderID)
 	if err != nil {
 		return nil, err
 	}
@@ -201,7 +202,7 @@ func loadOrder(ctx context.Context, d dbq, outletID, orderID string) (*OrderView
 	irows, err := d.Query(ctx, `
 		SELECT id::text, kot_id::text, item_id::text, name, quantity, unit_price, COALESCE(note,''), status,
 		       COALESCE(void_reason,''), outside_gst, weight_g, COALESCE(variant_name,''), modifiers
-		FROM order_items WHERE order_id::text=$1 ORDER BY created_at, id`, orderID)
+		FROM pos.order_items WHERE order_id=$1::bigint ORDER BY created_at, id`, orderID)
 	if err != nil {
 		return nil, err
 	}
@@ -239,7 +240,7 @@ func loadBill(ctx context.Context, d dbq, where string, arg string) (*BillView, 
 		SELECT o.id::text, o.invoice_no, o.document_type, o.status, o.tax_mode, o.gst_rate_bp, o.price_mode, o.service_charge_bp,
 		       o.subtotal, o.discount_type, o.discount_value, o.discount_amount, o.loyalty_points, o.loyalty_amount, o.service_charge, o.taxable_value,
 		       o.cgst, o.sgst, o.non_gst_amount, o.round_off, o.grand_total, o.created_at, o.paid_at
-		FROM bills o WHERE `+strings.Replace(where, "o.order_id", "o.order_id", 1)+` AND o.status <> 'void'
+		FROM pos.bills o WHERE `+strings.Replace(where, "o.order_id", "o.order_id", 1)+` AND o.status <> 'void'
 		ORDER BY o.created_at DESC LIMIT 1`, arg).
 		Scan(&b.ID, &b.InvoiceNo, &b.DocumentType, &b.Status, &b.TaxMode, &b.GSTRateBP, &b.PriceMode, &b.ServiceChargeBP,
 			&b.Subtotal, &dt, &b.DiscountValue, &b.DiscountAmount, &b.LoyaltyPoints, &b.LoyaltyAmount, &b.ServiceCharge, &b.TaxableValue,
@@ -250,7 +251,7 @@ func loadBill(ctx context.Context, d dbq, where string, arg string) (*BillView, 
 	if dt != nil {
 		b.DiscountType = *dt
 	}
-	prows, err := d.Query(ctx, `SELECT method, amount, COALESCE(reference,''), created_at FROM payments WHERE bill_id::text=$1 ORDER BY created_at`, b.ID)
+	prows, err := d.Query(ctx, `SELECT method, amount, COALESCE(reference,''), created_at FROM pos.payments WHERE bill_id=$1::bigint ORDER BY created_at`, b.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -308,21 +309,21 @@ func validateItems(items []ItemReq, maxLines, maxQty int) error {
 				return userErr(400, "amount must be between 5 and 50,000 rupees")
 			}
 		}
-		if !isUUID(items[i].ItemID) || items[i].Qty < 1 || items[i].Qty > maxQty {
+		if !isID(items[i].ItemID) || items[i].Qty < 1 || items[i].Qty > maxQty {
 			return userErr(400, "invalid item or quantity")
 		}
 		items[i].Note = strings.TrimSpace(items[i].Note)
 		if len(items[i].Note) > 120 {
 			return userErr(400, "item note is too long")
 		}
-		if items[i].VariantID != "" && !isUUID(items[i].VariantID) {
+		if items[i].VariantID != "" && !isID(items[i].VariantID) {
 			return userErr(400, "invalid size")
 		}
 		if len(items[i].ModifierIDs) > 20 {
 			return userErr(400, "too many add-ons on one item")
 		}
 		for _, m := range items[i].ModifierIDs {
-			if !isUUID(m) {
+			if !isID(m) {
 				return userErr(400, "invalid add-on")
 			}
 		}
@@ -354,8 +355,8 @@ func resolveOptions(ctx context.Context, d dbq, brandID string, items []ItemReq,
 	}
 	variants := map[string]map[string]vrow{} // item -> variant id -> row
 	vrows, err := d.Query(ctx, `
-		SELECT v.item_id::text, v.id::text, v.name, v.price FROM item_variants v
-		JOIN items i ON i.id=v.item_id WHERE v.item_id::text = ANY($1) AND i.brand_id::text=$2 AND v.is_active`, ids, brandID)
+		SELECT v.item_id::text, v.id::text, v.name, v.price FROM catalog.item_variants v
+		JOIN catalog.items i ON i.id=v.item_id WHERE v.item_id::text = ANY($1) AND i.brand_id=$2::bigint AND v.is_active`, ids, brandID)
 	if err != nil {
 		return nil, err
 	}
@@ -386,9 +387,9 @@ func resolveOptions(ctx context.Context, d dbq, brandID string, items []ItemReq,
 	modGroupItems := map[string][]string{} // modifier id -> items it is allowed on
 	mrows, err := d.Query(ctx, `
 		SELECT x.item_id::text, g.id::text, g.name, g.min_select, g.max_select, m.id::text, m.name, m.price
-		FROM item_modifier_groups x
-		JOIN modifier_groups g ON g.id=x.group_id AND g.brand_id::text=$2
-		JOIN modifiers m ON m.group_id=g.id AND m.is_active
+		FROM catalog.item_modifier_groups x
+		JOIN catalog.modifier_groups g ON g.id=x.group_id AND g.brand_id=$2::bigint
+		JOIN catalog.modifiers m ON m.group_id=g.id AND m.is_active
 		WHERE x.item_id::text = ANY($1)`, ids, brandID)
 	if err != nil {
 		return nil, err
@@ -466,22 +467,7 @@ func resolveOptions(ctx context.Context, d dbq, brandID string, items []ItemReq,
 	return out, nil
 }
 
-func isUUID(s string) bool {
-	if len(s) != 36 {
-		return false
-	}
-	for i, c := range s {
-		switch {
-		case i == 8 || i == 13 || i == 18 || i == 23:
-			if c != '-' {
-				return false
-			}
-		case !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'):
-			return false
-		}
-	}
-	return true
-}
+func isID(s string) bool { return httpx.IsID(s) }
 
 // PriceItems loads current prices for the outlet. Unknown, inactive or sold-out items are errors.
 func PriceItems(ctx context.Context, d dbq, brandID, outletID string, items []ItemReq) (map[string]priced, error) {
@@ -491,9 +477,9 @@ func PriceItems(ctx context.Context, d dbq, brandID, outletID string, items []It
 	}
 	rows, err := d.Query(ctx, `
 		SELECT i.id::text, i.name, COALESCE(oi.price, i.price), i.outside_gst, COALESCE(oi.is_available,true), i.sold_by
-		FROM items i LEFT JOIN outlet_items oi ON oi.item_id=i.id AND oi.outlet_id::text=$3
-		JOIN categories c ON c.id=i.category_id AND c.is_active
-		WHERE i.id::text = ANY($1) AND i.brand_id::text=$2 AND i.is_active`, ids, brandID, outletID)
+		FROM catalog.items i LEFT JOIN catalog.outlet_items oi ON oi.item_id=i.id AND oi.outlet_id=$3::bigint
+		JOIN catalog.categories c ON c.id=i.category_id AND c.is_active
+		WHERE i.id::text = ANY($1) AND i.brand_id=$2::bigint AND i.is_active`, ids, brandID, outletID)
 	if err != nil {
 		return nil, err
 	}
@@ -546,7 +532,7 @@ type KOTResult struct {
 
 func nextCounter(ctx context.Context, tx pgx.Tx, table, outletID string) (int, error) {
 	var n int
-	err := tx.QueryRow(ctx, `INSERT INTO `+table+` (outlet_id, day, last) VALUES ($1::uuid, $2::date, 1)
+	err := tx.QueryRow(ctx, `INSERT INTO `+table+` (outlet_id, day, last) VALUES ($1::bigint, $2::date, 1)
 		ON CONFLICT (outlet_id, day) DO UPDATE SET last = `+table+`.last + 1 RETURNING last`, outletID, today()).Scan(&n)
 	return n, err
 }
@@ -568,7 +554,7 @@ func CreateKOT(ctx context.Context, tx pgx.Tx, p KOTParams) (*KOTResult, error) 
 
 	if p.TableID != nil {
 		var tstatus string
-		err := tx.QueryRow(ctx, `SELECT status, name FROM dining_tables WHERE id::text=$1 AND outlet_id::text=$2 AND is_active FOR UPDATE`,
+		err := tx.QueryRow(ctx, `SELECT status, name FROM catalog.dining_tables WHERE id=$1::bigint AND outlet_id=$2::bigint AND is_active FOR UPDATE`,
 			*p.TableID, p.OutletID).Scan(&tstatus, &res.TableName)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, userErr(404, "table not found")
@@ -578,13 +564,13 @@ func CreateKOT(ctx context.Context, tx pgx.Tx, p KOTParams) (*KOTResult, error) 
 		if tstatus == "blocked" {
 			return nil, userErr(409, "this table is blocked")
 		}
-		err = tx.QueryRow(ctx, `SELECT id::text, order_no, status FROM orders WHERE table_id::text=$1 AND status IN ('open','billed') ORDER BY created_at LIMIT 1 FOR UPDATE`,
+		err = tx.QueryRow(ctx, `SELECT id::text, order_no, status FROM pos.orders WHERE table_id=$1::bigint AND status IN ('open','billed') ORDER BY created_at LIMIT 1 FOR UPDATE`,
 			*p.TableID).Scan(&orderID, &orderNo, &orderStatus)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return nil, err
 		}
 	} else if p.ExistingOrderID != "" {
-		err := tx.QueryRow(ctx, `SELECT id::text, order_no, status FROM orders WHERE id::text=$1 AND outlet_id::text=$2 AND table_id IS NULL AND status IN ('open','billed') FOR UPDATE`,
+		err := tx.QueryRow(ctx, `SELECT id::text, order_no, status FROM pos.orders WHERE id=$1::bigint AND outlet_id=$2::bigint AND table_id IS NULL AND status IN ('open','billed') FOR UPDATE`,
 			p.ExistingOrderID, p.OutletID).Scan(&orderID, &orderNo, &orderStatus)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, userErr(404, "order not found or already closed")
@@ -599,8 +585,8 @@ func CreateKOT(ctx context.Context, tx pgx.Tx, p KOTParams) (*KOTResult, error) 
 			return nil, err
 		}
 		err = tx.QueryRow(ctx, `
-			INSERT INTO orders (outlet_id, order_no, order_date, order_type, source, table_id, customer_name, customer_phone, created_by)
-			VALUES ($1::uuid,$2,$3::date,$4,$5,$6::uuid,NULLIF($7,''),NULLIF($8,''),$9::uuid) RETURNING id::text`,
+			INSERT INTO pos.orders (outlet_id, order_no, order_date, order_type, source, table_id, customer_name, customer_phone, created_by)
+			VALUES ($1::bigint,$2,$3::date,$4,$5,$6::bigint,NULLIF($7,''),NULLIF($8,''),$9::bigint) RETURNING id::text`,
 			p.OutletID, orderNo, today(), p.OrderType, p.OrderSource, p.TableID, p.CustomerName, p.CustomerPhone, p.UserID).Scan(&orderID)
 		if err != nil {
 			return nil, err
@@ -615,14 +601,14 @@ func CreateKOT(ctx context.Context, tx pgx.Tx, p KOTParams) (*KOTResult, error) 
 	}
 	res.KotNo = kotNo
 	err = tx.QueryRow(ctx, `
-		INSERT INTO kots (order_id, outlet_id, kot_no, kot_date, status, source, created_by, device_session_id)
-		VALUES ($1::uuid,$2::uuid,$3,$4::date,$5,$6,$7::uuid,$8::uuid) RETURNING id::text`,
+		INSERT INTO pos.kots (order_id, outlet_id, kot_no, kot_date, status, source, created_by, device_session_id)
+		VALUES ($1::bigint,$2::bigint,$3,$4::date,$5,$6,$7::bigint,$8::bigint) RETURNING id::text`,
 		orderID, p.OutletID, kotNo, today(), p.KotStatus, p.KotSource, p.UserID, p.DeviceSessionID).Scan(&res.KotID)
 	if err != nil {
 		return nil, err
 	}
 	if p.KotStatus == "served" { // direct billing: nothing to cook, so it counts as served at once
-		if _, err := tx.Exec(ctx, `UPDATE kots SET served_at=now() WHERE id::text=$1`, res.KotID); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE pos.kots SET served_at=now() WHERE id=$1::bigint`, res.KotID); err != nil {
 			return nil, err
 		}
 	}
@@ -665,8 +651,8 @@ func CreateKOT(ctx context.Context, tx pgx.Tx, p KOTParams) (*KOTResult, error) 
 			return nil, userErr(400, "%s is not sold by weight", pr.Name)
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO order_items (order_id, kot_id, item_id, name, unit_price, quantity, outside_gst, note, added_by, created_at, weight_g, rate_per_kg, variant_name, modifiers)
-			VALUES ($1::uuid,$2::uuid,$3::uuid,$4,$5,$6,$7,NULLIF($8,''),$9::uuid, clock_timestamp(), $10, $11, NULLIF($12,''), $13)`,
+			INSERT INTO pos.order_items (order_id, kot_id, item_id, name, unit_price, quantity, outside_gst, note, added_by, created_at, weight_g, rate_per_kg, variant_name, modifiers)
+			VALUES ($1::bigint,$2::bigint,$3::bigint,$4,$5,$6,$7,NULLIF($8,''),$9::bigint, clock_timestamp(), $10, $11, NULLIF($12,''), $13)`,
 			orderID, res.KotID, it.ItemID, pr.Name, unit, qty, pr.OutsideGST, it.Note, p.UserID, weight, rate, opt.Variant, modsJSON); err != nil {
 			return nil, err
 		}
@@ -674,11 +660,11 @@ func CreateKOT(ctx context.Context, tx pgx.Tx, p KOTParams) (*KOTResult, error) 
 	}
 
 	// new items re-open a billed order; the table is occupied again
-	if _, err := tx.Exec(ctx, `UPDATE orders SET status='open', bill_requested_at=NULL WHERE id::text=$1`, orderID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE pos.orders SET status='open', bill_requested_at=NULL WHERE id=$1::bigint`, orderID); err != nil {
 		return nil, err
 	}
 	if p.TableID != nil {
-		if _, err := tx.Exec(ctx, `UPDATE dining_tables SET status='occupied' WHERE id::text=$1 AND status IN ('free','bill_requested')`, *p.TableID); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE catalog.dining_tables SET status='occupied' WHERE id=$1::bigint AND status IN ('free','bill_requested')`, *p.TableID); err != nil {
 			return nil, err
 		}
 	}
@@ -686,7 +672,7 @@ func CreateKOT(ctx context.Context, tx pgx.Tx, p KOTParams) (*KOTResult, error) 
 }
 
 func audit(ctx context.Context, d dbq, brandID, outletID, userID, action, entity, entityID string, meta map[string]any) {
-	_, _ = d.Exec(ctx, `INSERT INTO audit_logs (brand_id, outlet_id, user_id, action, entity, entity_id, meta)
-		VALUES (NULLIF($1,'')::uuid, NULLIF($2,'')::uuid, NULLIF($3,'')::uuid, $4, $5, $6, $7)`,
+	_, _ = d.Exec(ctx, `INSERT INTO core.audit_logs (brand_id, outlet_id, user_id, action, entity, entity_id, meta)
+		VALUES (NULLIF($1,'')::bigint, NULLIF($2,'')::bigint, NULLIF($3,'')::bigint, $4, $5, $6, $7)`,
 		brandID, outletID, userID, action, entity, entityID, meta)
 }

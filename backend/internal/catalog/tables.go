@@ -30,8 +30,8 @@ type area struct {
 func (h *Handler) ListAreas(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.DB.Query(r.Context(), `
 		SELECT a.id::text, a.name, a.sort_order,
-		       (SELECT count(*) FROM dining_tables t WHERE t.area_id=a.id AND t.is_active)
-		FROM areas a WHERE a.outlet_id::text=$1 ORDER BY a.sort_order, a.name`, auth.OutletID(r.Context()))
+		       (SELECT count(*) FROM catalog.dining_tables t WHERE t.area_id=a.id AND t.is_active)
+		FROM catalog.areas a WHERE a.outlet_id=$1::bigint ORDER BY a.sort_order, a.name`, auth.OutletID(r.Context()))
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -70,7 +70,7 @@ func (h *Handler) CreateArea(w http.ResponseWriter, r *http.Request) {
 	}
 	var id string
 	err := h.DB.QueryRow(r.Context(),
-		`INSERT INTO areas (outlet_id, name, sort_order) VALUES ($1::uuid,$2,$3) RETURNING id::text`,
+		`INSERT INTO catalog.areas (outlet_id, name, sort_order) VALUES ($1::bigint,$2,$3) RETURNING id::text`,
 		auth.OutletID(r.Context()), in.Name, in.SortOrder).Scan(&id)
 	if err != nil {
 		httpx.Fail(w, err)
@@ -89,7 +89,7 @@ func (h *Handler) UpdateArea(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tag, err := h.DB.Exec(r.Context(),
-		`UPDATE areas SET name=$3, sort_order=$4 WHERE id=$1::uuid AND outlet_id::text=$2`,
+		`UPDATE catalog.areas SET name=$3, sort_order=$4 WHERE id=$1::bigint AND outlet_id=$2::bigint`,
 		id, auth.OutletID(r.Context()), in.Name, in.SortOrder)
 	if err != nil {
 		httpx.Fail(w, err)
@@ -109,7 +109,7 @@ func (h *Handler) DeleteArea(w http.ResponseWriter, r *http.Request) {
 	}
 	var n int
 	if err := h.DB.QueryRow(r.Context(),
-		`SELECT count(*) FROM dining_tables WHERE area_id=$1::uuid AND is_active`, id).Scan(&n); err != nil {
+		`SELECT count(*) FROM catalog.dining_tables WHERE area_id=$1::bigint AND is_active`, id).Scan(&n); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -118,7 +118,7 @@ func (h *Handler) DeleteArea(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := h.DB.Exec(r.Context(),
-		`DELETE FROM areas WHERE id=$1::uuid AND outlet_id::text=$2`, id, auth.OutletID(r.Context())); err != nil {
+		`DELETE FROM catalog.areas WHERE id=$1::bigint AND outlet_id=$2::bigint`, id, auth.OutletID(r.Context())); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -141,8 +141,8 @@ func (h *Handler) ListTables(w http.ResponseWriter, r *http.Request) {
 	showQR := auth.FromContext(r.Context()).Has("table.manage")
 	rows, err := h.DB.Query(r.Context(), `
 		SELECT t.id::text, t.name, t.seats, t.status, t.area_id::text, COALESCE(a.name,''), t.qr_token
-		FROM dining_tables t LEFT JOIN areas a ON a.id=t.area_id
-		WHERE t.outlet_id::text=$1 AND t.is_active
+		FROM catalog.dining_tables t LEFT JOIN catalog.areas a ON a.id=t.area_id
+		WHERE t.outlet_id=$1::bigint AND t.is_active
 		ORDER BY COALESCE(a.sort_order,9999), COALESCE(a.name,''), length(t.name), t.name`, auth.OutletID(r.Context()))
 	if err != nil {
 		httpx.Fail(w, err)
@@ -177,7 +177,7 @@ func (in *tableIn) valid(w http.ResponseWriter) bool {
 		httpx.Error(w, http.StatusBadRequest, "table name is required (max 30 characters)")
 	case in.Seats < 1 || in.Seats > 50:
 		httpx.Error(w, http.StatusBadRequest, "seats must be between 1 and 50")
-	case in.AreaID != nil && !httpx.IsUUID(*in.AreaID):
+	case in.AreaID != nil && !httpx.IsID(*in.AreaID):
 		httpx.Error(w, http.StatusBadRequest, "invalid area")
 	default:
 		return true
@@ -192,7 +192,7 @@ func (h *Handler) areaOK(r *http.Request, areaID *string) bool {
 	}
 	var ok bool
 	err := h.DB.QueryRow(r.Context(),
-		`SELECT EXISTS(SELECT 1 FROM areas WHERE id=$1::uuid AND outlet_id::text=$2)`,
+		`SELECT EXISTS(SELECT 1 FROM catalog.areas WHERE id=$1::bigint AND outlet_id=$2::bigint)`,
 		*areaID, auth.OutletID(r.Context())).Scan(&ok)
 	return err == nil && ok
 }
@@ -208,8 +208,8 @@ func (h *Handler) CreateTable(w http.ResponseWriter, r *http.Request) {
 	}
 	var id string
 	err := h.DB.QueryRow(r.Context(), `
-		INSERT INTO dining_tables (outlet_id, area_id, name, seats, qr_token)
-		VALUES ($1::uuid,$2::uuid,$3,$4,$5) RETURNING id::text`,
+		INSERT INTO catalog.dining_tables (outlet_id, area_id, name, seats, qr_token)
+		VALUES ($1::bigint,$2::bigint,$3,$4,$5) RETURNING id::text`,
 		auth.OutletID(r.Context()), in.AreaID, in.Name, in.Seats, newQRToken()).Scan(&id)
 	if err != nil {
 		httpx.Fail(w, err)
@@ -231,7 +231,7 @@ func (h *Handler) BulkTables(w http.ResponseWriter, r *http.Request) {
 	}
 	in.Prefix = strings.TrimSpace(in.Prefix)
 	if in.Count < 1 || in.Count > 100 || in.Seats < 1 || in.Seats > 50 || len(in.Prefix) > 20 ||
-		(in.AreaID != nil && !httpx.IsUUID(*in.AreaID)) {
+		(in.AreaID != nil && !httpx.IsID(*in.AreaID)) {
 		httpx.Error(w, http.StatusBadRequest, "count must be 1-100 and seats 1-50")
 		return
 	}
@@ -242,8 +242,8 @@ func (h *Handler) BulkTables(w http.ResponseWriter, r *http.Request) {
 	created := 0
 	for n := 1; n <= in.Count; n++ {
 		tag, err := h.DB.Exec(r.Context(), `
-			INSERT INTO dining_tables (outlet_id, area_id, name, seats, qr_token)
-			VALUES ($1::uuid,$2::uuid,$3,$4,$5) ON CONFLICT (outlet_id, name) DO NOTHING`,
+			INSERT INTO catalog.dining_tables (outlet_id, area_id, name, seats, qr_token)
+			VALUES ($1::bigint,$2::bigint,$3,$4,$5) ON CONFLICT (outlet_id, name) DO NOTHING`,
 			auth.OutletID(r.Context()), in.AreaID, in.Prefix+strconv.Itoa(n), in.Seats, newQRToken())
 		if err != nil {
 			httpx.Fail(w, err)
@@ -268,8 +268,8 @@ func (h *Handler) UpdateTable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tag, err := h.DB.Exec(r.Context(), `
-		UPDATE dining_tables SET area_id=$3::uuid, name=$4, seats=$5
-		WHERE id=$1::uuid AND outlet_id::text=$2`,
+		UPDATE catalog.dining_tables SET area_id=$3::bigint, name=$4, seats=$5
+		WHERE id=$1::bigint AND outlet_id=$2::bigint`,
 		id, auth.OutletID(r.Context()), in.AreaID, in.Name, in.Seats)
 	if err != nil {
 		httpx.Fail(w, err)
@@ -289,8 +289,8 @@ func (h *Handler) DeleteTable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tag, err := h.DB.Exec(r.Context(), `
-		UPDATE dining_tables SET is_active=false, name=name || '~' || left(id::text, 6)
-		WHERE id=$1::uuid AND outlet_id::text=$2 AND status='free'`, id, auth.OutletID(r.Context()))
+		UPDATE catalog.dining_tables SET is_active=false, name=name || '~' || left(id::text, 6)
+		WHERE id=$1::bigint AND outlet_id=$2::bigint AND status='free'`, id, auth.OutletID(r.Context()))
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -310,7 +310,7 @@ func (h *Handler) RegenerateQR(w http.ResponseWriter, r *http.Request) {
 	}
 	tok := newQRToken()
 	tag, err := h.DB.Exec(r.Context(),
-		`UPDATE dining_tables SET qr_token=$3 WHERE id=$1::uuid AND outlet_id::text=$2`,
+		`UPDATE catalog.dining_tables SET qr_token=$3 WHERE id=$1::bigint AND outlet_id=$2::bigint`,
 		id, auth.OutletID(r.Context()), tok)
 	if err != nil {
 		httpx.Fail(w, err)

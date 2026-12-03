@@ -28,7 +28,7 @@ type itemOptions struct {
 
 func (h *Handler) ownsItem(r *http.Request, id string) (bool, error) {
 	var ok bool
-	err := h.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM items WHERE id=$1::uuid AND brand_id::text=$2)`, id, brandID(r)).Scan(&ok)
+	err := h.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM catalog.items WHERE id=$1::bigint AND brand_id=$2::bigint)`, id, brandID(r)).Scan(&ok)
 	return ok, err
 }
 
@@ -44,7 +44,7 @@ func (h *Handler) GetItemOptions(w http.ResponseWriter, r *http.Request) {
 	}
 	out := itemOptions{Variants: []variantView{}, GroupIDs: []string{}}
 	rows, err := h.DB.Query(r.Context(),
-		`SELECT id::text, name, price, sort_order FROM item_variants WHERE item_id=$1::uuid AND is_active ORDER BY sort_order, price, name`, id)
+		`SELECT id::text, name, price, sort_order FROM catalog.item_variants WHERE item_id=$1::bigint AND is_active ORDER BY sort_order, price, name`, id)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -59,7 +59,7 @@ func (h *Handler) GetItemOptions(w http.ResponseWriter, r *http.Request) {
 		out.Variants = append(out.Variants, v)
 	}
 	rows.Close()
-	grows, err := h.DB.Query(r.Context(), `SELECT group_id::text FROM item_modifier_groups WHERE item_id=$1::uuid`, id)
+	grows, err := h.DB.Query(r.Context(), `SELECT group_id::text FROM catalog.item_modifier_groups WHERE item_id=$1::bigint`, id)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -112,7 +112,7 @@ func (h *Handler) SetItemOptions(w http.ResponseWriter, r *http.Request) {
 		case v.Price < 0 || v.Price > 10_000_000:
 			httpx.Error(w, http.StatusBadRequest, "size price must be between 0 and 1,00,000 rupees")
 			return
-		case v.ID != "" && !httpx.IsUUID(v.ID):
+		case v.ID != "" && !httpx.IsID(v.ID):
 			httpx.Error(w, http.StatusBadRequest, "invalid size")
 			return
 		case seen[strings.ToLower(v.Name)]:
@@ -122,7 +122,7 @@ func (h *Handler) SetItemOptions(w http.ResponseWriter, r *http.Request) {
 		seen[strings.ToLower(v.Name)] = true
 	}
 	for _, g := range in.GroupIDs {
-		if !httpx.IsUUID(g) {
+		if !httpx.IsID(g) {
 			httpx.Error(w, http.StatusBadRequest, "invalid add-on group")
 			return
 		}
@@ -143,7 +143,7 @@ func (h *Handler) SetItemOptions(w http.ResponseWriter, r *http.Request) {
 	for i, v := range in.Variants {
 		if v.ID != "" {
 			tag, err := tx.Exec(r.Context(),
-				`UPDATE item_variants SET name=$3, price=$4, sort_order=$5, is_active=true WHERE id=$1::uuid AND item_id=$2::uuid`, v.ID, id, v.Name, v.Price, i)
+				`UPDATE catalog.item_variants SET name=$3, price=$4, sort_order=$5, is_active=true WHERE id=$1::bigint AND item_id=$2::bigint`, v.ID, id, v.Name, v.Price, i)
 			if err != nil {
 				httpx.Fail(w, err)
 				return
@@ -157,25 +157,25 @@ func (h *Handler) SetItemOptions(w http.ResponseWriter, r *http.Request) {
 		}
 		var nid string
 		if err := tx.QueryRow(r.Context(),
-			`INSERT INTO item_variants (item_id, name, price, sort_order) VALUES ($1::uuid,$2,$3,$4) RETURNING id::text`, id, v.Name, v.Price, i).Scan(&nid); err != nil {
+			`INSERT INTO catalog.item_variants (item_id, name, price, sort_order) VALUES ($1::bigint,$2,$3,$4) RETURNING id::text`, id, v.Name, v.Price, i).Scan(&nid); err != nil {
 			httpx.Fail(w, err)
 			return
 		}
 		keep = append(keep, nid)
 	}
-	if _, err := tx.Exec(r.Context(), `UPDATE item_variants SET is_active=false WHERE item_id=$1::uuid AND NOT (id::text = ANY($2))`, id, keep); err != nil {
+	if _, err := tx.Exec(r.Context(), `UPDATE catalog.item_variants SET is_active=false WHERE item_id=$1::bigint AND NOT (id::text = ANY($2))`, id, keep); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
 
-	if _, err := tx.Exec(r.Context(), `DELETE FROM item_modifier_groups WHERE item_id=$1::uuid`, id); err != nil {
+	if _, err := tx.Exec(r.Context(), `DELETE FROM catalog.item_modifier_groups WHERE item_id=$1::bigint`, id); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
 	if len(in.GroupIDs) > 0 {
 		tag, err := tx.Exec(r.Context(), `
-			INSERT INTO item_modifier_groups (item_id, group_id)
-			SELECT $1::uuid, g.id FROM modifier_groups g WHERE g.id::text = ANY($2) AND g.brand_id::text=$3
+			INSERT INTO catalog.item_modifier_groups (item_id, group_id)
+			SELECT $1::bigint, g.id FROM catalog.modifier_groups g WHERE g.id::text = ANY($2) AND g.brand_id=$3::bigint
 			ON CONFLICT DO NOTHING`, id, in.GroupIDs, brandID(r))
 		if err != nil {
 			httpx.Fail(w, err)
@@ -191,8 +191,8 @@ func (h *Handler) SetItemOptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := auth.FromContext(r.Context())
-	_, _ = h.DB.Exec(r.Context(), `INSERT INTO audit_logs (brand_id, outlet_id, user_id, action, entity, entity_id, meta)
-		VALUES ($1::uuid, $2::uuid, $3::uuid, 'item.options', 'item', $4, $5)`,
+	_, _ = h.DB.Exec(r.Context(), `INSERT INTO core.audit_logs (brand_id, outlet_id, user_id, action, entity, entity_id, meta)
+		VALUES ($1::bigint, $2::bigint, $3::bigint, 'item.options', 'item', $4, $5)`,
 		c.BrandID, auth.OutletID(r.Context()), c.Subject, id, map[string]any{"variants": len(in.Variants), "groups": len(in.GroupIDs)})
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -231,8 +231,8 @@ type groupView struct {
 func (h *Handler) ListGroups(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.DB.Query(r.Context(), `
 		SELECT g.id::text, g.name, g.min_select, g.max_select,
-		       (SELECT count(*) FROM item_modifier_groups x JOIN items i ON i.id=x.item_id AND i.is_active WHERE x.group_id=g.id)
-		FROM modifier_groups g WHERE g.brand_id::text=$1 ORDER BY g.sort_order, g.name`, brandID(r))
+		       (SELECT count(*) FROM catalog.item_modifier_groups x JOIN catalog.items i ON i.id=x.item_id AND i.is_active WHERE x.group_id=g.id)
+		FROM catalog.modifier_groups g WHERE g.brand_id=$1::bigint ORDER BY g.sort_order, g.name`, brandID(r))
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -252,8 +252,8 @@ func (h *Handler) ListGroups(w http.ResponseWriter, r *http.Request) {
 	}
 	rows.Close()
 	mrows, err := h.DB.Query(r.Context(), `
-		SELECT m.group_id::text, m.id::text, m.name, m.price FROM modifiers m JOIN modifier_groups g ON g.id=m.group_id
-		WHERE g.brand_id::text=$1 AND m.is_active ORDER BY m.sort_order, m.name`, brandID(r))
+		SELECT m.group_id::text, m.id::text, m.name, m.price FROM catalog.modifiers m JOIN catalog.modifier_groups g ON g.id=m.group_id
+		WHERE g.brand_id=$1::bigint AND m.is_active ORDER BY m.sort_order, m.name`, brandID(r))
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -309,7 +309,7 @@ func (in *groupIn) valid(w http.ResponseWriter) bool {
 			case m.Price < 0 || m.Price > 10_000_000:
 				httpx.Error(w, http.StatusBadRequest, "option price must be between 0 and 1,00,000 rupees")
 				return false
-			case m.ID != "" && !httpx.IsUUID(m.ID):
+			case m.ID != "" && !httpx.IsID(m.ID):
 				httpx.Error(w, http.StatusBadRequest, "invalid option")
 				return false
 			case seen[strings.ToLower(m.Name)]:
@@ -328,7 +328,7 @@ func (h *Handler) saveModifiers(r *http.Request, tx pgx.Tx, gid string, in *grou
 	for i, m := range in.Modifiers {
 		if m.ID != "" {
 			tag, err := tx.Exec(r.Context(),
-				`UPDATE modifiers SET name=$3, price=$4, sort_order=$5, is_active=true WHERE id=$1::uuid AND group_id=$2::uuid`, m.ID, gid, m.Name, m.Price, i)
+				`UPDATE catalog.modifiers SET name=$3, price=$4, sort_order=$5, is_active=true WHERE id=$1::bigint AND group_id=$2::bigint`, m.ID, gid, m.Name, m.Price, i)
 			if err != nil {
 				return false, err
 			}
@@ -340,12 +340,12 @@ func (h *Handler) saveModifiers(r *http.Request, tx pgx.Tx, gid string, in *grou
 		}
 		var nid string
 		if err := tx.QueryRow(r.Context(),
-			`INSERT INTO modifiers (group_id, name, price, sort_order) VALUES ($1::uuid,$2,$3,$4) RETURNING id::text`, gid, m.Name, m.Price, i).Scan(&nid); err != nil {
+			`INSERT INTO catalog.modifiers (group_id, name, price, sort_order) VALUES ($1::bigint,$2,$3,$4) RETURNING id::text`, gid, m.Name, m.Price, i).Scan(&nid); err != nil {
 			return false, err
 		}
 		keep = append(keep, nid)
 	}
-	_, err := tx.Exec(r.Context(), `UPDATE modifiers SET is_active=false WHERE group_id=$1::uuid AND NOT (id::text = ANY($2))`, gid, keep)
+	_, err := tx.Exec(r.Context(), `UPDATE catalog.modifiers SET is_active=false WHERE group_id=$1::bigint AND NOT (id::text = ANY($2))`, gid, keep)
 	return true, err
 }
 
@@ -368,7 +368,7 @@ func (h *Handler) CreateGroup(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(r.Context())
 	var id string
 	if err := tx.QueryRow(r.Context(),
-		`INSERT INTO modifier_groups (brand_id, name, min_select, max_select) VALUES ($1::uuid,$2,$3,$4) RETURNING id::text`,
+		`INSERT INTO catalog.modifier_groups (brand_id, name, min_select, max_select) VALUES ($1::bigint,$2,$3,$4) RETURNING id::text`,
 		brandID(r), in.Name, in.MinSelect, in.MaxSelect).Scan(&id); err != nil {
 		httpx.Fail(w, err)
 		return
@@ -400,7 +400,7 @@ func (h *Handler) UpdateGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(r.Context())
 	tag, err := tx.Exec(r.Context(),
-		`UPDATE modifier_groups SET name=$3, min_select=$4, max_select=$5 WHERE id=$1::uuid AND brand_id::text=$2`,
+		`UPDATE catalog.modifier_groups SET name=$3, min_select=$4, max_select=$5 WHERE id=$1::bigint AND brand_id=$2::bigint`,
 		id, brandID(r), in.Name, in.MinSelect, in.MaxSelect)
 	if err != nil {
 		httpx.Fail(w, err)
@@ -430,7 +430,7 @@ func (h *Handler) DeleteGroup(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	tag, err := h.DB.Exec(r.Context(), `DELETE FROM modifier_groups WHERE id=$1::uuid AND brand_id::text=$2`, id, brandID(r))
+	tag, err := h.DB.Exec(r.Context(), `DELETE FROM catalog.modifier_groups WHERE id=$1::bigint AND brand_id=$2::bigint`, id, brandID(r))
 	if err != nil {
 		httpx.Fail(w, err)
 		return

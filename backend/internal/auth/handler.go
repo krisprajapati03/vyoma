@@ -59,7 +59,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 	var id, hash string
 	err := h.DB.QueryRow(r.Context(),
-		`SELECT id, COALESCE(password_hash,'') FROM users WHERE lower(email)=lower($1) AND is_active`, in.Email).Scan(&id, &hash)
+		`SELECT id, COALESCE(password_hash,'') FROM core.users WHERE lower(email)=lower($1) AND is_active`, in.Email).Scan(&id, &hash)
 	if err != nil || hash == "" || !CheckPassword(hash, in.Password) {
 		h.limiter.fail(key)
 		httpx.Error(w, http.StatusUnauthorized, "wrong email or password")
@@ -79,7 +79,7 @@ func (h *Handler) PinLogin(w http.ResponseWriter, r *http.Request) {
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
-	if !httpx.IsUUID(in.UserID) {
+	if !httpx.IsID(in.UserID) {
 		httpx.Error(w, http.StatusBadRequest, "invalid user")
 		return
 	}
@@ -90,7 +90,7 @@ func (h *Handler) PinLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	var hash string
 	err := h.DB.QueryRow(r.Context(),
-		`SELECT COALESCE(pin_hash,'') FROM users WHERE id::text=$1 AND is_active`, in.UserID).Scan(&hash)
+		`SELECT COALESCE(pin_hash,'') FROM core.users WHERE id=$1::bigint AND is_active`, in.UserID).Scan(&hash)
 	if err != nil || hash == "" || !CheckPassword(hash, in.PIN) {
 		h.limiter.fail(key)
 		httpx.Error(w, http.StatusUnauthorized, "wrong PIN")
@@ -115,7 +115,7 @@ func (h *Handler) CRMLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	var id, name, role, hash string
 	err := h.DB.QueryRow(r.Context(),
-		`SELECT id, name, role, password_hash FROM crm_users WHERE lower(email)=lower($1) AND is_active`, in.Email).
+		`SELECT id, name, role, password_hash FROM crm.users WHERE lower(email)=lower($1) AND is_active`, in.Email).
 		Scan(&id, &name, &role, &hash)
 	if err != nil || !CheckPassword(hash, in.Password) {
 		h.limiter.fail(key)
@@ -139,7 +139,7 @@ func (h *Handler) Refresh(w http.ResponseWriter, r *http.Request) {
 	var subjType, subjID, app string
 	// rotate: a refresh token works once
 	err := h.DB.QueryRow(ctx, `
-		UPDATE refresh_tokens SET revoked_at = now()
+		UPDATE core.refresh_tokens SET revoked_at = now()
 		WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at > now()
 		RETURNING subject_type, subject_id::text, COALESCE(app,'')`, HashToken(in.RefreshToken)).Scan(&subjType, &subjID, &app)
 	if err != nil {
@@ -151,7 +151,7 @@ func (h *Handler) Refresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var name, role string
-	if err := h.DB.QueryRow(ctx, `SELECT name, role FROM crm_users WHERE id::text=$1 AND is_active`, subjID).Scan(&name, &role); err != nil {
+	if err := h.DB.QueryRow(ctx, `SELECT name, role FROM crm.users WHERE id=$1::bigint AND is_active`, subjID).Scan(&name, &role); err != nil {
 		httpx.Error(w, http.StatusUnauthorized, "account disabled")
 		return
 	}
@@ -163,7 +163,7 @@ func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 		RefreshToken string `json:"refresh_token"`
 	}
 	if httpx.Decode(w, r, &in) {
-		_, _ = h.DB.Exec(r.Context(), `UPDATE refresh_tokens SET revoked_at=now() WHERE token_hash=$1`, HashToken(in.RefreshToken))
+		_, _ = h.DB.Exec(r.Context(), `UPDATE core.refresh_tokens SET revoked_at=now() WHERE token_hash=$1`, HashToken(in.RefreshToken))
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -201,7 +201,7 @@ func (h *Handler) issueForUser(w http.ResponseWriter, r *http.Request, userID, a
 			return
 		}
 	}
-	_, _ = h.DB.Exec(ctx, `UPDATE users SET last_login_at=now() WHERE id::text=$1`, userID)
+	_, _ = h.DB.Exec(ctx, `UPDATE core.users SET last_login_at=now() WHERE id=$1::bigint`, userID)
 
 	h.respond(w, ctx, "user", userID, app,
 		Claims{Kind: KindUser, BrandID: p.BrandID, Role: p.Role},
@@ -220,7 +220,7 @@ func (h *Handler) respond(w http.ResponseWriter, ctx context.Context, subjType, 
 		return
 	}
 	if _, err := h.DB.Exec(ctx,
-		`INSERT INTO refresh_tokens (subject_type, subject_id, token_hash, expires_at, app) VALUES ($1,$2,$3,$4,NULLIF($5,''))`,
+		`INSERT INTO core.refresh_tokens (subject_type, subject_id, token_hash, expires_at, app) VALUES ($1,$2,$3,$4,NULLIF($5,''))`,
 		subjType, subjID, hash, time.Now().Add(h.RefreshTTL), app); err != nil {
 		httpx.Error(w, http.StatusInternalServerError, "server error")
 		return

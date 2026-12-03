@@ -30,8 +30,8 @@ func (n *Notifier) Send(ctx context.Context, outletID string, audience []string,
 	var id int64
 	var created time.Time
 	err := n.DB.QueryRow(ctx, `
-		INSERT INTO notifications (outlet_id, audience, type, title, body, data)
-		VALUES ($1::uuid,$2,$3,$4,NULLIF($5,''),$6) RETURNING id, created_at`,
+		INSERT INTO notify.notifications (outlet_id, audience, type, title, body, data)
+		VALUES ($1::bigint,$2,$3,$4,NULLIF($5,''),$6) RETURNING id, created_at`,
 		outletID, audience, typ, title, body, raw).Scan(&id, &created)
 	if err != nil {
 		log.Printf("notify: %v", err)
@@ -53,9 +53,9 @@ func (n *Notifier) List(w http.ResponseWriter, r *http.Request) {
 	c := auth.FromContext(r.Context())
 	rows, err := n.DB.Query(r.Context(), `
 		SELECT x.id, x.type, x.title, COALESCE(x.body,''), x.data, x.created_at, (nr.user_id IS NOT NULL)
-		FROM notifications x
-		LEFT JOIN notification_reads nr ON nr.notification_id=x.id AND nr.user_id::text=$3
-		WHERE x.outlet_id::text=$1 AND $2 = ANY(x.audience) AND x.created_at > now() - interval '2 days'
+		FROM notify.notifications x
+		LEFT JOIN notify.notification_reads nr ON nr.notification_id=x.id AND nr.user_id=$3::bigint
+		WHERE x.outlet_id=$1::bigint AND $2 = ANY(x.audience) AND x.created_at > now() - interval '2 days'
 		ORDER BY x.id DESC LIMIT 50`, auth.OutletID(r.Context()), c.Role, c.Subject)
 	if err != nil {
 		httpx.Fail(w, err)
@@ -93,9 +93,9 @@ func (n *Notifier) MarkRead(w http.ResponseWriter, r *http.Request) {
 	c := auth.FromContext(r.Context())
 	// an empty list means "mark everything for my role as read"
 	_, err := n.DB.Exec(r.Context(), `
-		INSERT INTO notification_reads (user_id, notification_id)
-		SELECT $1::uuid, x.id FROM notifications x
-		WHERE x.outlet_id::text=$2 AND $3 = ANY(x.audience) AND (cardinality($4::bigint[]) = 0 OR x.id = ANY($4))
+		INSERT INTO notify.notification_reads (user_id, notification_id)
+		SELECT $1::bigint, x.id FROM notify.notifications x
+		WHERE x.outlet_id=$2::bigint AND $3 = ANY(x.audience) AND (cardinality($4::bigint[]) = 0 OR x.id = ANY($4))
 		ON CONFLICT DO NOTHING`, c.Subject, auth.OutletID(r.Context()), c.Role, in.IDs)
 	if err != nil {
 		httpx.Fail(w, err)

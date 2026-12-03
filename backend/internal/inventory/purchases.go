@@ -24,7 +24,7 @@ type supplier struct {
 func (h *Handler) ListSuppliers(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	rows, err := h.DB.Query(r.Context(), `SELECT id::text, name, COALESCE(phone,''), COALESCE(gstin,''), COALESCE(address,''), COALESCE(notes,'')
-		FROM inv_suppliers WHERE outlet_id::text=$1 AND is_active AND ($2='' OR name ILIKE '%'||$2||'%') ORDER BY name`,
+		FROM inventory.suppliers WHERE outlet_id=$1::bigint AND is_active AND ($2='' OR name ILIKE '%'||$2||'%') ORDER BY name`,
 		auth.OutletID(r.Context()), q)
 	if err != nil {
 		httpx.Fail(w, err)
@@ -79,8 +79,8 @@ func (h *Handler) CreateSupplier(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var id string
-	err := h.DB.QueryRow(r.Context(), `INSERT INTO inv_suppliers (outlet_id, name, phone, gstin, address, notes)
-		VALUES ($1::uuid,$2,NULLIF($3,''),NULLIF($4,''),NULLIF($5,''),NULLIF($6,'')) RETURNING id::text`,
+	err := h.DB.QueryRow(r.Context(), `INSERT INTO inventory.suppliers (outlet_id, name, phone, gstin, address, notes)
+		VALUES ($1::bigint,$2,NULLIF($3,''),NULLIF($4,''),NULLIF($5,''),NULLIF($6,'')) RETURNING id::text`,
 		auth.OutletID(r.Context()), in.Name, in.Phone, in.GSTIN, in.Address, in.Notes).Scan(&id)
 	if err != nil {
 		httpx.Fail(w, err)
@@ -99,8 +99,8 @@ func (h *Handler) UpdateSupplier(w http.ResponseWriter, r *http.Request) {
 	if !httpx.Decode(w, r, &in) || !in.valid(w) {
 		return
 	}
-	tag, err := h.DB.Exec(r.Context(), `UPDATE inv_suppliers SET name=$3, phone=NULLIF($4,''), gstin=NULLIF($5,''), address=NULLIF($6,''), notes=NULLIF($7,'')
-		WHERE id=$1::uuid AND outlet_id::text=$2 AND is_active`, id, auth.OutletID(r.Context()), in.Name, in.Phone, in.GSTIN, in.Address, in.Notes)
+	tag, err := h.DB.Exec(r.Context(), `UPDATE inventory.suppliers SET name=$3, phone=NULLIF($4,''), gstin=NULLIF($5,''), address=NULLIF($6,''), notes=NULLIF($7,'')
+		WHERE id=$1::bigint AND outlet_id=$2::bigint AND is_active`, id, auth.OutletID(r.Context()), in.Name, in.Phone, in.GSTIN, in.Address, in.Notes)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -118,7 +118,7 @@ func (h *Handler) DeleteSupplier(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	tag, err := h.DB.Exec(r.Context(), `UPDATE inv_suppliers SET is_active=false WHERE id=$1::uuid AND outlet_id::text=$2 AND is_active`, id, auth.OutletID(r.Context()))
+	tag, err := h.DB.Exec(r.Context(), `UPDATE inventory.suppliers SET is_active=false WHERE id=$1::bigint AND outlet_id=$2::bigint AND is_active`, id, auth.OutletID(r.Context()))
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -158,7 +158,7 @@ type purchase struct {
 }
 
 const purchaseCols = `p.id::text, COALESCE(p.supplier_id::text,''), COALESCE(s.name,''), COALESCE(p.invoice_no,''), p.purchase_date::text,
-	COALESCE(p.note,''), p.payment_status, p.total, p.status, (SELECT count(*) FROM inv_purchase_lines l WHERE l.purchase_id=p.id), COALESCE(u.name,'')`
+	COALESCE(p.note,''), p.payment_status, p.total, p.status, (SELECT count(*) FROM inventory.purchase_lines l WHERE l.purchase_id=p.id), COALESCE(u.name,'')`
 
 func (h *Handler) ListPurchases(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -169,13 +169,13 @@ func (h *Handler) ListPurchases(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if sup != "" && !httpx.IsUUID(sup) {
+	if sup != "" && !httpx.IsID(sup) {
 		httpx.Error(w, http.StatusBadRequest, "invalid supplier")
 		return
 	}
-	rows, err := h.DB.Query(r.Context(), `SELECT `+purchaseCols+` FROM inv_purchases p
-		LEFT JOIN inv_suppliers s ON s.id=p.supplier_id LEFT JOIN users u ON u.id=p.created_by
-		WHERE p.outlet_id::text=$1 AND ($2='' OR p.purchase_date >= $2::date) AND ($3='' OR p.purchase_date <= $3::date)
+	rows, err := h.DB.Query(r.Context(), `SELECT `+purchaseCols+` FROM inventory.purchases p
+		LEFT JOIN inventory.suppliers s ON s.id=p.supplier_id LEFT JOIN core.users u ON u.id=p.created_by
+		WHERE p.outlet_id=$1::bigint AND ($2='' OR p.purchase_date >= $2::date) AND ($3='' OR p.purchase_date <= $3::date)
 		  AND ($4='' OR p.supplier_id::text=$4)
 		ORDER BY p.purchase_date DESC, p.created_at DESC LIMIT 200`, auth.OutletID(r.Context()), from, to, sup)
 	if err != nil {
@@ -201,16 +201,16 @@ func (h *Handler) GetPurchase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var p purchase
-	err := h.DB.QueryRow(r.Context(), `SELECT `+purchaseCols+` FROM inv_purchases p
-		LEFT JOIN inv_suppliers s ON s.id=p.supplier_id LEFT JOIN users u ON u.id=p.created_by
-		WHERE p.id=$1::uuid AND p.outlet_id::text=$2`, id, auth.OutletID(r.Context())).
+	err := h.DB.QueryRow(r.Context(), `SELECT `+purchaseCols+` FROM inventory.purchases p
+		LEFT JOIN inventory.suppliers s ON s.id=p.supplier_id LEFT JOIN core.users u ON u.id=p.created_by
+		WHERE p.id=$1::bigint AND p.outlet_id=$2::bigint`, id, auth.OutletID(r.Context())).
 		Scan(&p.ID, &p.SupplierID, &p.SupplierName, &p.InvoiceNo, &p.PurchaseDate, &p.Note, &p.PaymentStatus, &p.Total, &p.Status, &p.LineCount, &p.CreatedBy)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
 	}
 	rows, err := h.DB.Query(r.Context(), `SELECT l.material_id::text, m.name, m.unit, l.quantity::float8, l.unit_cost, l.line_total
-		FROM inv_purchase_lines l JOIN inv_materials m ON m.id=l.material_id WHERE l.purchase_id=$1::uuid ORDER BY m.name`, id)
+		FROM inventory.purchase_lines l JOIN inventory.materials m ON m.id=l.material_id WHERE l.purchase_id=$1::bigint ORDER BY m.name`, id)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -262,7 +262,7 @@ func (h *Handler) CreatePurchase(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusBadRequest, "purchase date must look like 2026-01-31")
 		return
 	}
-	if in.SupplierID != "" && !httpx.IsUUID(in.SupplierID) {
+	if in.SupplierID != "" && !httpx.IsID(in.SupplierID) {
 		httpx.Error(w, http.StatusBadRequest, "invalid supplier")
 		return
 	}
@@ -274,7 +274,7 @@ func (h *Handler) CreatePurchase(w http.ResponseWriter, r *http.Request) {
 	for i := range in.Lines {
 		l := &in.Lines[i]
 		l.Quantity = r3(l.Quantity)
-		if !httpx.IsUUID(l.MaterialID) {
+		if !httpx.IsID(l.MaterialID) {
 			httpx.Error(w, http.StatusBadRequest, "choose a material for every line")
 			return
 		}
@@ -300,7 +300,7 @@ func (h *Handler) CreatePurchase(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(ctx)
 	if in.SupplierID != "" {
 		var n int
-		if err = tx.QueryRow(ctx, `SELECT count(*) FROM inv_suppliers WHERE id=$1::uuid AND outlet_id::text=$2 AND is_active`, in.SupplierID, outlet).Scan(&n); err != nil {
+		if err = tx.QueryRow(ctx, `SELECT count(*) FROM inventory.suppliers WHERE id=$1::bigint AND outlet_id=$2::bigint AND is_active`, in.SupplierID, outlet).Scan(&n); err != nil {
 			httpx.Fail(w, err)
 			return
 		}
@@ -310,8 +310,8 @@ func (h *Handler) CreatePurchase(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var pid string
-	if err = tx.QueryRow(ctx, `INSERT INTO inv_purchases (outlet_id, supplier_id, invoice_no, purchase_date, note, payment_status, total, created_by)
-		VALUES ($1::uuid, NULLIF($2,'')::uuid, NULLIF($3,''), COALESCE(NULLIF($4,'')::date, (now() AT TIME ZONE 'Asia/Kolkata')::date), NULLIF($5,''), $6, $7, $8::uuid)
+	if err = tx.QueryRow(ctx, `INSERT INTO inventory.purchases (outlet_id, supplier_id, invoice_no, purchase_date, note, payment_status, total, created_by)
+		VALUES ($1::bigint, NULLIF($2,'')::bigint, NULLIF($3,''), COALESCE(NULLIF($4,'')::date, (now() AT TIME ZONE 'Asia/Kolkata')::date), NULLIF($5,''), $6, $7, $8::bigint)
 		RETURNING id::text`, outlet, in.SupplierID, in.InvoiceNo, in.PurchaseDate, in.Note, in.PaymentStatus, total, user).Scan(&pid); err != nil {
 		httpx.Fail(w, err)
 		return
@@ -319,7 +319,7 @@ func (h *Handler) CreatePurchase(w http.ResponseWriter, r *http.Request) {
 	for _, l := range in.Lines {
 		// lock + validate the material (must be an active material of this outlet)
 		var cur float64
-		err = tx.QueryRow(ctx, `SELECT current_stock::float8 FROM inv_materials WHERE id=$1::uuid AND outlet_id::text=$2 AND is_active FOR UPDATE`, l.MaterialID, outlet).Scan(&cur)
+		err = tx.QueryRow(ctx, `SELECT current_stock::float8 FROM inventory.materials WHERE id=$1::bigint AND outlet_id=$2::bigint AND is_active FOR UPDATE`, l.MaterialID, outlet).Scan(&cur)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				httpx.Error(w, http.StatusBadRequest, "one of the materials was not found")
@@ -328,15 +328,15 @@ func (h *Handler) CreatePurchase(w http.ResponseWriter, r *http.Request) {
 			httpx.Fail(w, err)
 			return
 		}
-		if _, err = tx.Exec(ctx, `INSERT INTO inv_purchase_lines (purchase_id, material_id, quantity, unit_cost, line_total)
-			VALUES ($1::uuid,$2::uuid,$3::numeric,$4,$5)`, pid, l.MaterialID, l.Quantity, l.UnitCost, l.LineTotal); err != nil {
+		if _, err = tx.Exec(ctx, `INSERT INTO inventory.purchase_lines (purchase_id, material_id, quantity, unit_cost, line_total)
+			VALUES ($1::bigint,$2::bigint,$3::numeric,$4,$5)`, pid, l.MaterialID, l.Quantity, l.UnitCost, l.LineTotal); err != nil {
 			httpx.Fail(w, err)
 			return
 		}
-		if _, err = tx.Exec(ctx, `UPDATE inv_materials SET cost_per_unit = CASE
+		if _, err = tx.Exec(ctx, `UPDATE inventory.materials SET cost_per_unit = CASE
 				WHEN GREATEST(current_stock,0) + $2::numeric > 0
 				THEN round((GREATEST(current_stock,0) * cost_per_unit + $2::numeric * $3) / (GREATEST(current_stock,0) + $2::numeric))::bigint
-				ELSE $3 END WHERE id=$1::uuid`, l.MaterialID, l.Quantity, l.UnitCost); err != nil {
+				ELSE $3 END WHERE id=$1::bigint`, l.MaterialID, l.Quantity, l.UnitCost); err != nil {
 			httpx.Fail(w, err)
 			return
 		}
@@ -370,7 +370,7 @@ func (h *Handler) CancelPurchase(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(ctx)
 	var status string
-	if err = tx.QueryRow(ctx, `SELECT status FROM inv_purchases WHERE id=$1::uuid AND outlet_id::text=$2 FOR UPDATE`, id, outlet).Scan(&status); err != nil {
+	if err = tx.QueryRow(ctx, `SELECT status FROM inventory.purchases WHERE id=$1::bigint AND outlet_id=$2::bigint FOR UPDATE`, id, outlet).Scan(&status); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -378,7 +378,7 @@ func (h *Handler) CancelPurchase(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusConflict, "this purchase is already cancelled")
 		return
 	}
-	rows, err := tx.Query(ctx, `SELECT material_id::text, quantity::float8 FROM inv_purchase_lines WHERE purchase_id=$1::uuid`, id)
+	rows, err := tx.Query(ctx, `SELECT material_id::text, quantity::float8 FROM inventory.purchase_lines WHERE purchase_id=$1::bigint`, id)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -404,7 +404,7 @@ func (h *Handler) CancelPurchase(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if _, err = tx.Exec(ctx, `UPDATE inv_purchases SET status='cancelled', cancelled_at=now() WHERE id=$1::uuid`, id); err != nil {
+	if _, err = tx.Exec(ctx, `UPDATE inventory.purchases SET status='cancelled', cancelled_at=now() WHERE id=$1::bigint`, id); err != nil {
 		httpx.Fail(w, err)
 		return
 	}

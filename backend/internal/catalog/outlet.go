@@ -20,7 +20,7 @@ type outletBrief struct {
 func (h *Handler) myOutlets(r *http.Request) ([]outletBrief, error) {
 	c := auth.FromContext(r.Context())
 	rows, err := h.DB.Query(r.Context(),
-		`SELECT id::text, name, code, COALESCE(city,'') FROM outlets WHERE id::text = ANY($1) ORDER BY name`, c.OutletIDs)
+		`SELECT id::text, name, code, COALESCE(city,'') FROM core.outlets WHERE id::text = ANY($1) ORDER BY name`, c.OutletIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -45,9 +45,9 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var name string
-	_ = h.DB.QueryRow(r.Context(), `SELECT name FROM users WHERE id::text=$1`, c.Subject).Scan(&name)
+	_ = h.DB.QueryRow(r.Context(), `SELECT name FROM core.users WHERE id=$1::bigint`, c.Subject).Scan(&name)
 	var quickCancel bool
-	_ = h.DB.QueryRow(r.Context(), `SELECT quick_cancel FROM brands WHERE id::text=$1`, c.BrandID).Scan(&quickCancel)
+	_ = h.DB.QueryRow(r.Context(), `SELECT quick_cancel FROM core.brands WHERE id=$1::bigint`, c.BrandID).Scan(&quickCancel)
 	httpx.JSON(w, http.StatusOK, map[string]any{
 		"quick_cancel":    quickCancel,
 		"takeaway_direct": h.takeawayDirect(r),
@@ -106,7 +106,7 @@ func (h *Handler) takeawayDirect(r *http.Request) bool {
 		outlet = c.OutletIDs[0]
 	}
 	var on bool
-	_ = h.DB.QueryRow(r.Context(), `SELECT takeaway_direct FROM outlets WHERE id::text=$1`, outlet).Scan(&on)
+	_ = h.DB.QueryRow(r.Context(), `SELECT takeaway_direct FROM core.outlets WHERE id=$1::bigint`, outlet).Scan(&on)
 	return on
 }
 
@@ -117,7 +117,7 @@ func (h *Handler) GetOutlet(w http.ResponseWriter, r *http.Request) {
 		       COALESCE(gstin,''), COALESCE(fssai,''), COALESCE(upi_id,''),
 		       tax_mode, gst_rate_bp, price_mode, service_charge_bp, qr_enabled, qr_auto_accept, takeaway_direct,
 		       cashier_max_discount_bp, manager_max_discount_bp
-		FROM outlets WHERE id::text=$1`, auth.OutletID(r.Context())).
+		FROM core.outlets WHERE id=$1::bigint`, auth.OutletID(r.Context())).
 		Scan(&o.ID, &o.Name, &o.Address, &o.City, &o.StateCode, &o.Phone, &o.GSTIN, &o.FSSAI, &o.UPIID,
 			&o.TaxMode, &o.GSTRateBP, &o.PriceMode, &o.ServiceChargeBP, &o.QREnabled, &o.QRAutoAccept, &o.TakeawayDirect,
 			&o.CashierMaxDiscountBP, &o.ManagerMaxDiscountBP)
@@ -177,11 +177,11 @@ func (h *Handler) UpdateOutlet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, err := h.DB.Exec(r.Context(), `
-		UPDATE outlets SET name=$2, address=NULLIF($3,''), city=NULLIF($4,''), state_code=NULLIF($5,''), phone=NULLIF($6,''),
+		UPDATE core.outlets SET name=$2, address=NULLIF($3,''), city=NULLIF($4,''), state_code=NULLIF($5,''), phone=NULLIF($6,''),
 		       gstin=NULLIF($7,''), fssai=NULLIF($8,''), upi_id=NULLIF($9,''),
 		       tax_mode=$10, gst_rate_bp=$11, price_mode=$12, service_charge_bp=$13, qr_enabled=$14, qr_auto_accept=$15, takeaway_direct=$16,
 		       cashier_max_discount_bp=COALESCE($17, cashier_max_discount_bp), manager_max_discount_bp=COALESCE($18, manager_max_discount_bp)
-		WHERE id::text=$1`,
+		WHERE id=$1::bigint`,
 		auth.OutletID(r.Context()), in.Name, in.Address, in.City, in.StateCode, in.Phone,
 		in.GSTIN, in.FSSAI, in.UPIID, in.TaxMode, in.GSTRateBP, in.PriceMode, in.ServiceChargeBP, in.QREnabled, in.QRAutoAccept, in.TakeawayDirect,
 		in.CashierMaxDiscountBP, in.ManagerMaxDiscountBP)
@@ -207,11 +207,11 @@ func (h *Handler) SetupStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	err := h.DB.QueryRow(r.Context(), `
 		SELECT
-		 (SELECT count(*) FROM categories WHERE brand_id::text=$1 AND is_active),
-		 (SELECT count(*) FROM items WHERE brand_id::text=$1 AND is_active),
-		 (SELECT count(*) FROM dining_tables WHERE outlet_id::text=$2 AND is_active),
-		 (SELECT count(*) FROM users WHERE brand_id::text=$1 AND is_active),
-		 (SELECT COALESCE(upi_id,'') <> '' FROM outlets WHERE id::text=$2)`,
+		 (SELECT count(*) FROM catalog.categories WHERE brand_id=$1::bigint AND is_active),
+		 (SELECT count(*) FROM catalog.items WHERE brand_id=$1::bigint AND is_active),
+		 (SELECT count(*) FROM catalog.dining_tables WHERE outlet_id=$2::bigint AND is_active),
+		 (SELECT count(*) FROM core.users WHERE brand_id=$1::bigint AND is_active),
+		 (SELECT COALESCE(upi_id,'') <> '' FROM core.outlets WHERE id=$2::bigint)`,
 		brandID(r), auth.OutletID(r.Context())).
 		Scan(&s.Categories, &s.Items, &s.Tables, &s.Staff, &s.HasUPI)
 	if err != nil && err != pgx.ErrNoRows {

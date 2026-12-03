@@ -60,8 +60,8 @@ func billDetail(ctx context.Context, d dbq, outletID, billID string) (*BillDetai
 		SELECT o.id::text, o.order_type, o.order_no, COALESCE(t.name,''),
 		       ou.name, COALESCE(ou.address,''), COALESCE(ou.city,''), COALESCE(ou.phone,''),
 		       COALESCE(ou.gstin,''), COALESCE(ou.fssai,''), COALESCE(ou.upi_id,'')
-		FROM bills b JOIN orders o ON o.id=b.order_id JOIN outlets ou ON ou.id=b.outlet_id LEFT JOIN dining_tables t ON t.id=o.table_id
-		WHERE b.id::text=$1 AND b.outlet_id::text=$2`, billID, outletID).
+		FROM pos.bills b JOIN pos.orders o ON o.id=b.order_id JOIN core.outlets ou ON ou.id=b.outlet_id LEFT JOIN catalog.dining_tables t ON t.id=o.table_id
+		WHERE b.id=$1::bigint AND b.outlet_id=$2::bigint`, billID, outletID).
 		Scan(&bd.OrderID, &bd.OrderType, &no, &bd.TableName, &bd.Outlet.Name, &bd.Outlet.Address, &bd.Outlet.City,
 			&bd.Outlet.Phone, &bd.Outlet.GSTIN, &bd.Outlet.FSSAI, &bd.Outlet.UPIID)
 	if err != nil {
@@ -70,7 +70,7 @@ func billDetail(ctx context.Context, d dbq, outletID, billID string) (*BillDetai
 	bd.Label = label(bd.OrderType, bd.TableName, no)
 	rows, err := d.Query(ctx, `
 		SELECT id::text, kot_id::text, item_id::text, name, quantity, unit_price, COALESCE(note,''), status, '', outside_gst, weight_g, COALESCE(variant_name,''), modifiers
-		FROM order_items WHERE order_id::text=$1 AND status='active' ORDER BY created_at, id`, bd.OrderID)
+		FROM pos.order_items WHERE order_id=$1::bigint AND status='active' ORDER BY created_at, id`, bd.OrderID)
 	if err != nil {
 		return nil, err
 	}
@@ -90,14 +90,14 @@ func billDetail(ctx context.Context, d dbq, outletID, billID string) (*BillDetai
 	var cid *string
 	err = d.QueryRow(ctx, `
 		SELECT COALESCE(c.name, o.customer_name, ''), COALESCE(c.phone, o.customer_phone, ''), COALESCE(c.points,0), o.customer_id::text
-		FROM orders o LEFT JOIN customers c ON c.id=o.customer_id WHERE o.id::text=$1`, bd.OrderID).Scan(&cu.Name, &cu.Phone, &cu.Points, &cid)
+		FROM pos.orders o LEFT JOIN loyalty.customers c ON c.id=o.customer_id WHERE o.id=$1::bigint`, bd.OrderID).Scan(&cu.Name, &cu.Phone, &cu.Points, &cid)
 	if err != nil {
 		return nil, err
 	}
 	if cu.Name != "" || cu.Phone != "" {
 		cu.IsMember = cid != nil
 		if cu.IsMember {
-			_ = d.QueryRow(ctx, `SELECT COALESCE(sum(points),0) FROM loyalty_ledger WHERE bill_id::text=$1 AND kind='earn'`, billID).Scan(&cu.PointsEarned)
+			_ = d.QueryRow(ctx, `SELECT COALESCE(sum(points),0) FROM loyalty.ledger WHERE bill_id=$1::bigint AND kind='earn'`, billID).Scan(&cu.PointsEarned)
 		}
 		bd.Customer = &cu
 	}
@@ -111,7 +111,7 @@ type taxSettings struct {
 
 // calcOrder prices the active lines of an order with the given tax snapshot and discount.
 func calcOrder(ctx context.Context, d dbq, orderID string, ts taxSettings, dtype string, dvalue, loyalty int64) (billing.Result, error) {
-	rows, err := d.Query(ctx, `SELECT (unit_price + modifiers_total) * quantity, outside_gst FROM order_items WHERE order_id::text=$1 AND status='active'`, orderID)
+	rows, err := d.Query(ctx, `SELECT (unit_price + modifiers_total) * quantity, outside_gst FROM pos.order_items WHERE order_id=$1::bigint AND status='active'`, orderID)
 	if err != nil {
 		return billing.Result{}, err
 	}
@@ -176,7 +176,7 @@ func (h *Handler) GenerateBill(w http.ResponseWriter, r *http.Request) {
 
 	var code string
 	var ts taxSettings
-	if err := tx.QueryRow(r.Context(), `SELECT code, tax_mode, price_mode, gst_rate_bp, service_charge_bp FROM outlets WHERE id::text=$1`, outlet).
+	if err := tx.QueryRow(r.Context(), `SELECT code, tax_mode, price_mode, gst_rate_bp, service_charge_bp FROM core.outlets WHERE id=$1::bigint`, outlet).
 		Scan(&code, &ts.TaxMode, &ts.PriceMode, &ts.RateBP, &ts.ServiceBP); err != nil {
 		httpx.Fail(w, err)
 		return
@@ -204,7 +204,7 @@ func (h *Handler) GenerateBill(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var customerID string
-		if err := tx.QueryRow(r.Context(), `SELECT COALESCE(customer_id::text,'') FROM orders WHERE id::text=$1`, oid).Scan(&customerID); err != nil {
+		if err := tx.QueryRow(r.Context(), `SELECT COALESCE(customer_id::text,'') FROM pos.orders WHERE id=$1::bigint`, oid).Scan(&customerID); err != nil {
 			httpx.Fail(w, err)
 			return
 		}
@@ -224,22 +224,22 @@ func (h *Handler) GenerateBill(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var billID string
-	err = tx.QueryRow(r.Context(), `SELECT id::text FROM bills WHERE order_id::text=$1 AND status='unpaid' FOR UPDATE`, oid).Scan(&billID)
+	err = tx.QueryRow(r.Context(), `SELECT id::text FROM pos.bills WHERE order_id=$1::bigint AND status='unpaid' FOR UPDATE`, oid).Scan(&billID)
 	switch {
 	case err == nil: // refresh the existing unpaid bill; same invoice number
 		_, err = tx.Exec(r.Context(), `
-			UPDATE bills SET document_type=$2, tax_mode=$3, gst_rate_bp=$4, price_mode=$5, service_charge_bp=$6, subtotal=$7,
+			UPDATE pos.bills SET document_type=$2, tax_mode=$3, gst_rate_bp=$4, price_mode=$5, service_charge_bp=$6, subtotal=$7,
 			       discount_type=NULLIF($8,''), discount_value=$9, discount_amount=$10, service_charge=$11, taxable_value=$12,
-			       cgst=$13, sgst=$14, non_gst_amount=$15, round_off=$16, grand_total=$17, generated_by=$18::uuid,
-			       discount_by=CASE WHEN $8 <> '' THEN $18::uuid END, loyalty_points=$19, loyalty_amount=$20
-			WHERE id::text=$1`,
+			       cgst=$13, sgst=$14, non_gst_amount=$15, round_off=$16, grand_total=$17, generated_by=$18::bigint,
+			       discount_by=CASE WHEN $8 <> '' THEN $18::bigint END, loyalty_points=$19, loyalty_amount=$20
+			WHERE id=$1::bigint`,
 			billID, res.DocumentType, ts.TaxMode, ts.RateBP, ts.PriceMode, ts.ServiceBP, res.Subtotal, in.DiscountType, in.DiscountValue,
 			res.DiscountAmount, res.ServiceCharge, res.TaxableValue, res.CGST, res.SGST, res.NonGSTAmount, res.RoundOff, res.GrandTotal, c.Subject,
 			in.RedeemPoints, loyaltyAmt)
 	case errors.Is(err, pgx.ErrNoRows):
 		var n int
 		if err := tx.QueryRow(r.Context(), `
-			INSERT INTO invoice_counters (outlet_id, fin_year, last_number) VALUES ($1::uuid,$2,1)
+			INSERT INTO pos.invoice_counters (outlet_id, fin_year, last_number) VALUES ($1::bigint,$2,1)
 			ON CONFLICT (outlet_id, fin_year) DO UPDATE SET last_number = invoice_counters.last_number + 1 RETURNING last_number`,
 			outlet, finYear(time.Now())).Scan(&n); err != nil {
 			httpx.Fail(w, err)
@@ -247,11 +247,11 @@ func (h *Handler) GenerateBill(w http.ResponseWriter, r *http.Request) {
 		}
 		invoice := fmt.Sprintf("%s/%s/%06d", code, finYear(time.Now()), n)
 		err = tx.QueryRow(r.Context(), `
-			INSERT INTO bills (order_id, outlet_id, invoice_no, document_type, tax_mode, gst_rate_bp, price_mode, service_charge_bp,
+			INSERT INTO pos.bills (order_id, outlet_id, invoice_no, document_type, tax_mode, gst_rate_bp, price_mode, service_charge_bp,
 			       subtotal, discount_type, discount_value, discount_amount, service_charge, taxable_value, cgst, sgst, non_gst_amount,
 			       round_off, grand_total, generated_by, discount_by, loyalty_points, loyalty_amount)
-			VALUES ($1::uuid,$2::uuid,$3,$4,$5,$6,$7,$8,$9,NULLIF($10,''),$11,$12,$13,$14,$15,$16,$17,$18,$19,$20::uuid,
-			       CASE WHEN $10 <> '' THEN $20::uuid END, $21, $22) RETURNING id::text`,
+			VALUES ($1::bigint,$2::bigint,$3,$4,$5,$6,$7,$8,$9,NULLIF($10,''),$11,$12,$13,$14,$15,$16,$17,$18,$19,$20::bigint,
+			       CASE WHEN $10 <> '' THEN $20::bigint END, $21, $22) RETURNING id::text`,
 			oid, outlet, invoice, res.DocumentType, ts.TaxMode, ts.RateBP, ts.PriceMode, ts.ServiceBP, res.Subtotal, in.DiscountType,
 			in.DiscountValue, res.DiscountAmount, res.ServiceCharge, res.TaxableValue, res.CGST, res.SGST, res.NonGSTAmount,
 			res.RoundOff, res.GrandTotal, c.Subject, in.RedeemPoints, loyaltyAmt).Scan(&billID)
@@ -260,12 +260,12 @@ func (h *Handler) GenerateBill(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, err)
 		return
 	}
-	if _, err := tx.Exec(r.Context(), `UPDATE orders SET status='billed', bill_requested_at=COALESCE(bill_requested_at, now()) WHERE id::text=$1`, oid); err != nil {
+	if _, err := tx.Exec(r.Context(), `UPDATE pos.orders SET status='billed', bill_requested_at=COALESCE(bill_requested_at, now()) WHERE id=$1::bigint`, oid); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
 	if tableID != nil {
-		if _, err := tx.Exec(r.Context(), `UPDATE dining_tables SET status='bill_requested' WHERE id::text=$1`, *tableID); err != nil {
+		if _, err := tx.Exec(r.Context(), `UPDATE catalog.dining_tables SET status='bill_requested' WHERE id=$1::bigint`, *tableID); err != nil {
 			httpx.Fail(w, err)
 			return
 		}
@@ -361,9 +361,9 @@ func (h *Handler) Pay(w http.ResponseWriter, r *http.Request) {
 	var ts taxSettings
 	err = tx.QueryRow(r.Context(), `
 		SELECT b.order_id::text, b.status, COALESCE(b.discount_type,''), b.discount_value, b.loyalty_points, b.loyalty_amount,
-		       COALESCE((SELECT o.customer_id::text FROM orders o WHERE o.id=b.order_id),''),
+		       COALESCE((SELECT o.customer_id::text FROM pos.orders o WHERE o.id=b.order_id),''),
 		       b.tax_mode, b.price_mode, b.gst_rate_bp, b.service_charge_bp
-		FROM bills b WHERE b.id::text=$1 AND b.outlet_id::text=$2 FOR UPDATE`, bid, outlet).
+		FROM pos.bills b WHERE b.id=$1::bigint AND b.outlet_id=$2::bigint FOR UPDATE`, bid, outlet).
 		Scan(&oid, &status, &dtype, &dvalue, &loyaltyPts, &loyaltyAmt, &customerID, &ts.TaxMode, &ts.PriceMode, &ts.RateBP, &ts.ServiceBP)
 	if errors.Is(err, pgx.ErrNoRows) {
 		httpx.Error(w, http.StatusNotFound, "bill not found")
@@ -402,7 +402,7 @@ func (h *Handler) Pay(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var shiftID string
-	if err := tx.QueryRow(r.Context(), `SELECT id::text FROM shifts WHERE outlet_id::text=$1 AND opened_by::text=$2 AND closed_at IS NULL`, outlet, c.Subject).Scan(&shiftID); err != nil {
+	if err := tx.QueryRow(r.Context(), `SELECT id::text FROM pos.shifts WHERE outlet_id=$1::bigint AND opened_by::text=$2 AND closed_at IS NULL`, outlet, c.Subject).Scan(&shiftID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			httpx.Error(w, http.StatusConflict, "open your cash shift first")
 			return
@@ -412,8 +412,8 @@ func (h *Handler) Pay(w http.ResponseWriter, r *http.Request) {
 	}
 
 	for _, p := range in.Payments {
-		if _, err := tx.Exec(r.Context(), `INSERT INTO payments (bill_id, outlet_id, method, amount, reference, received_by, shift_id)
-			VALUES ($1::uuid,$2::uuid,$3,$4,NULLIF($5,''),$6::uuid,$7::uuid)`, bid, outlet, p.Method, p.Amount, strings.TrimSpace(p.Reference), c.Subject, shiftID); err != nil {
+		if _, err := tx.Exec(r.Context(), `INSERT INTO pos.payments (bill_id, outlet_id, method, amount, reference, received_by, shift_id)
+			VALUES ($1::bigint,$2::bigint,$3,$4,NULLIF($5,''),$6::bigint,$7::bigint)`, bid, outlet, p.Method, p.Amount, strings.TrimSpace(p.Reference), c.Subject, shiftID); err != nil {
 			httpx.Fail(w, err)
 			return
 		}
@@ -434,17 +434,17 @@ func (h *Handler) Pay(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if _, err := tx.Exec(r.Context(), `
-		UPDATE bills SET status='paid', paid_at=now(), subtotal=$2, discount_amount=$3, service_charge=$4, taxable_value=$5,
-		       cgst=$6, sgst=$7, non_gst_amount=$8, round_off=$9, grand_total=$10 WHERE id::text=$1`,
+		UPDATE pos.bills SET status='paid', paid_at=now(), subtotal=$2, discount_amount=$3, service_charge=$4, taxable_value=$5,
+		       cgst=$6, sgst=$7, non_gst_amount=$8, round_off=$9, grand_total=$10 WHERE id=$1::bigint`,
 		bid, res.Subtotal, res.DiscountAmount, res.ServiceCharge, res.TaxableValue, res.CGST, res.SGST, res.NonGSTAmount, res.RoundOff, res.GrandTotal); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
-	if _, err := tx.Exec(r.Context(), `UPDATE orders SET status='paid', closed_at=now() WHERE id::text=$1`, oid); err != nil {
+	if _, err := tx.Exec(r.Context(), `UPDATE pos.orders SET status='paid', closed_at=now() WHERE id=$1::bigint`, oid); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
-	if _, err := tx.Exec(r.Context(), `UPDATE kots SET status='served', served_at=now() WHERE order_id::text=$1 AND status IN ('new','preparing','ready')`, oid); err != nil {
+	if _, err := tx.Exec(r.Context(), `UPDATE pos.kots SET status='served', served_at=now() WHERE order_id=$1::bigint AND status IN ('new','preparing','ready')`, oid); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -454,8 +454,8 @@ func (h *Handler) Pay(w http.ResponseWriter, r *http.Request) {
 	}
 	// the QR session ends with the payment: an old QR photo becomes useless
 	if tableID != nil {
-		_, _ = tx.Exec(r.Context(), `UPDATE device_sessions SET status='revoked' WHERE session_id IN (SELECT id FROM table_sessions WHERE table_id::text=$1 AND status IN ('pending','active'))`, *tableID)
-		_, _ = tx.Exec(r.Context(), `UPDATE table_sessions SET status='closed', closed_at=now() WHERE table_id::text=$1 AND status IN ('pending','active')`, *tableID)
+		_, _ = tx.Exec(r.Context(), `UPDATE qr.device_sessions SET status='revoked' WHERE session_id IN (SELECT id FROM qr.table_sessions WHERE table_id=$1::bigint AND status IN ('pending','active'))`, *tableID)
+		_, _ = tx.Exec(r.Context(), `UPDATE qr.table_sessions SET status='closed', closed_at=now() WHERE table_id=$1::bigint AND status IN ('pending','active')`, *tableID)
 	}
 	// other modules (stock deduction ...). A failing hook must never block taking money, so each one runs in a savepoint.
 	for _, hook := range hooks.AfterPaid {
@@ -513,7 +513,7 @@ func loadShift(ctx context.Context, d dbq, shiftID string) (*shiftView, error) {
 		  COALESCE(sum(p.amount) FILTER (WHERE p.method='cash'),0), COALESCE(sum(p.amount) FILTER (WHERE p.method='upi'),0),
 		  COALESCE(sum(p.amount) FILTER (WHERE p.method='card'),0), COALESCE(sum(p.amount) FILTER (WHERE p.method='other'),0),
 		  count(DISTINCT p.bill_id)
-		FROM shifts s LEFT JOIN payments p ON p.shift_id=s.id WHERE s.id::text=$1 GROUP BY s.id`, shiftID).
+		FROM pos.shifts s LEFT JOIN pos.payments p ON p.shift_id=s.id WHERE s.id=$1::bigint GROUP BY s.id`, shiftID).
 		Scan(&s.ID, &s.OpenedAt, &s.ClosedAt, &s.OpeningCash, &s.ClosingCash, &s.CashSales, &s.UPISales, &s.CardSales, &s.OtherSales, &s.Bills)
 	if err != nil {
 		return nil, err
@@ -529,7 +529,7 @@ func loadShift(ctx context.Context, d dbq, shiftID string) (*shiftView, error) {
 // CurrentShift returns my open shift (or {"shift": null}).
 func (h *Handler) CurrentShift(w http.ResponseWriter, r *http.Request) {
 	var id string
-	err := h.DB.QueryRow(r.Context(), `SELECT id::text FROM shifts WHERE outlet_id::text=$1 AND opened_by::text=$2 AND closed_at IS NULL`,
+	err := h.DB.QueryRow(r.Context(), `SELECT id::text FROM pos.shifts WHERE outlet_id=$1::bigint AND opened_by::text=$2 AND closed_at IS NULL`,
 		outletOf(r), claims(r).Subject).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		httpx.JSON(w, http.StatusOK, map[string]any{"shift": nil})
@@ -558,7 +558,7 @@ func (h *Handler) OpenShift(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var id string
-	err := h.DB.QueryRow(r.Context(), `INSERT INTO shifts (outlet_id, opened_by, opening_cash) VALUES ($1::uuid,$2::uuid,$3) RETURNING id::text`,
+	err := h.DB.QueryRow(r.Context(), `INSERT INTO pos.shifts (outlet_id, opened_by, opening_cash) VALUES ($1::bigint,$2::bigint,$3) RETURNING id::text`,
 		outletOf(r), claims(r).Subject, in.OpeningCash).Scan(&id)
 	if err != nil {
 		var pe interface{ SQLState() string }
@@ -589,7 +589,7 @@ func (h *Handler) CloseShift(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var id string
-	err := h.DB.QueryRow(r.Context(), `SELECT id::text FROM shifts WHERE outlet_id::text=$1 AND opened_by::text=$2 AND closed_at IS NULL`,
+	err := h.DB.QueryRow(r.Context(), `SELECT id::text FROM pos.shifts WHERE outlet_id=$1::bigint AND opened_by::text=$2 AND closed_at IS NULL`,
 		outletOf(r), claims(r).Subject).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		httpx.Error(w, http.StatusConflict, "you have no open shift")
@@ -603,7 +603,7 @@ func (h *Handler) CloseShift(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, err)
 		return
 	}
-	if _, err := h.DB.Exec(r.Context(), `UPDATE shifts SET closed_by=$2::uuid, closing_cash=$3, expected_cash=$4, closed_at=now() WHERE id::text=$1`,
+	if _, err := h.DB.Exec(r.Context(), `UPDATE pos.shifts SET closed_by=$2::bigint, closing_cash=$3, expected_cash=$4, closed_at=now() WHERE id=$1::bigint`,
 		id, claims(r).Subject, in.ClosingCash, s.ExpectedCash); err != nil {
 		httpx.Fail(w, err)
 		return
@@ -637,8 +637,8 @@ func (h *Handler) FindBills(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, err := h.DB.Query(r.Context(), `
 		SELECT b.id::text, b.invoice_no, o.order_type, o.order_no, COALESCE(t.name,''), b.status, b.grand_total, COALESCE(b.paid_at, b.created_at)
-		FROM bills b JOIN orders o ON o.id=b.order_id LEFT JOIN dining_tables t ON t.id=o.table_id
-		WHERE b.outlet_id::text=$1 AND b.status <> 'void' AND b.created_at > now() - interval '30 days'
+		FROM pos.bills b JOIN pos.orders o ON o.id=b.order_id LEFT JOIN catalog.dining_tables t ON t.id=o.table_id
+		WHERE b.outlet_id=$1::bigint AND b.status <> 'void' AND b.created_at > now() - interval '30 days'
 		  AND (b.invoice_no ILIKE '%'||$2||'%' OR o.order_no::text = $2 OR t.name ILIKE $2)
 		ORDER BY b.created_at DESC LIMIT 20`, outletOf(r), q)
 	if err != nil {
@@ -672,7 +672,7 @@ func discountLimitBP(ctx context.Context, d dbq, outletID, role string) (int, er
 		col = "manager_max_discount_bp"
 	}
 	var limit int
-	err := d.QueryRow(ctx, `SELECT `+col+` FROM outlets WHERE id::text=$1`, outletID).Scan(&limit)
+	err := d.QueryRow(ctx, `SELECT `+col+` FROM core.outlets WHERE id=$1::bigint`, outletID).Scan(&limit)
 	return limit, err
 }
 

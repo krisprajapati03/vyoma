@@ -32,7 +32,7 @@ func (h *Handler) ItemDaily(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	itemID := r.URL.Query().Get("item_id")
-	if !httpx.IsUUID(itemID) {
+	if !httpx.IsID(itemID) {
 		httpx.Error(w, http.StatusBadRequest, "choose an item")
 		return
 	}
@@ -40,7 +40,7 @@ func (h *Handler) ItemDaily(w http.ResponseWriter, r *http.Request) {
 	outlet := auth.OutletID(r.Context())
 
 	var name, soldBy string
-	err := h.DB.QueryRow(r.Context(), `SELECT name, sold_by FROM items WHERE id::text=$1 AND brand_id::text=$2`, itemID, c.BrandID).Scan(&name, &soldBy)
+	err := h.DB.QueryRow(r.Context(), `SELECT name, sold_by FROM catalog.items WHERE id=$1::bigint AND brand_id=$2::bigint`, itemID, c.BrandID).Scan(&name, &soldBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		httpx.Error(w, http.StatusNotFound, "item not found")
 		return
@@ -55,8 +55,8 @@ func (h *Handler) ItemDaily(w http.ResponseWriter, r *http.Request) {
 		       COALESCE(sum(CASE WHEN $5 = 'weight' THEN COALESCE(oi.weight_g, oi.quantity * 1000) ELSE 0 END), 0),
 		       count(DISTINCT b.id),
 		       COALESCE(sum((oi.unit_price + oi.modifiers_total) * oi.quantity), 0)
-		FROM bills b JOIN order_items oi ON oi.order_id = b.order_id AND oi.status = 'active'
-		WHERE`+billWhere+`AND oi.item_id::text = $4 GROUP BY 1 ORDER BY 1`, outlet, d.FromS(), d.ToS(), itemID, soldBy)
+		FROM pos.bills b JOIN pos.order_items oi ON oi.order_id = b.order_id AND oi.status = 'active'
+		WHERE`+billWhere+`AND oi.item_id = $4::bigint GROUP BY 1 ORDER BY 1`, outlet, d.FromS(), d.ToS(), itemID, soldBy)
 	if err != nil {
 		httpx.Fail(w, err)
 		return

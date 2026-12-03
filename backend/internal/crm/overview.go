@@ -67,12 +67,12 @@ func (h *Handler) BrandOverview(w http.ResponseWriter, r *http.Request) {
 	var featRaw []byte
 	err := h.DB.QueryRow(ctx, `
 		SELECT b.is_active,
-		       (SELECT count(*) FROM outlets o WHERE o.brand_id=b.id AND o.status<>'closed'),
-		       (SELECT count(*) FROM users u WHERE u.brand_id=b.id AND u.is_active),
+		       (SELECT count(*) FROM core.outlets o WHERE o.brand_id=b.id AND o.status<>'closed'),
+		       (SELECT count(*) FROM core.users u WHERE u.brand_id=b.id AND u.is_active),
 		       cs.plan_id::text, cs.plan_name, cs.plan_code, cs.raw_status, cs.eff, cs.billing_cycle, cs.starts_at, cs.ends_at,
 		       cs.price_monthly, cs.price_yearly, cs.max_outlets, cs.max_users,
-		       (SELECT features::text FROM plans WHERE id=cs.plan_id), cs.extra_users, cs.extra_user_monthly, cs.extra_user_yearly
-		FROM brands b `+curSub+` WHERE b.id::text=$1`, id).
+		       (SELECT features::text FROM crm.plans WHERE id=cs.plan_id), cs.extra_users, cs.extra_user_monthly, cs.extra_user_yearly
+		FROM core.brands b `+curSub+` WHERE b.id=$1::bigint`, id).
 		Scan(&brandActive, &outlets, &users, &planID, &planName, &planCode, &rawStatus, &eff, &cycle, &startsAt, &endsAt,
 			&pm, &py, &maxO, &maxU, &featRaw, &extraUsers, &exM, &exY)
 	if err != nil {
@@ -146,7 +146,7 @@ func (h *Handler) BrandOverview(w http.ResponseWriter, r *http.Request) {
 
 	// ---- who can do what
 	descr := map[string]string{}
-	prow, err := h.DB.Query(ctx, `SELECT code, description FROM permissions`)
+	prow, err := h.DB.Query(ctx, `SELECT code, description FROM core.permissions`)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -164,9 +164,9 @@ func (h *Handler) BrandOverview(w http.ResponseWriter, r *http.Request) {
 	rrows, err := h.DB.Query(ctx, `
 		SELECT r.code, r.name,
 		       COALESCE(array_agg(rp.permission_code ORDER BY rp.permission_code) FILTER (WHERE rp.permission_code IS NOT NULL), '{}'),
-		       (SELECT count(*) FROM users u WHERE u.brand_id::text=$1 AND u.role_id=r.id AND u.is_active)
-		FROM roles r LEFT JOIN role_permissions rp ON rp.role_id=r.id
-		WHERE r.brand_id IS NULL GROUP BY r.id, r.code, r.name
+		       (SELECT count(*) FROM core.users u WHERE u.brand_id=$1::bigint AND u.role_id=r.id AND u.is_active)
+		FROM core.roles r LEFT JOIN core.role_permissions rp ON rp.role_id=r.id
+		GROUP BY r.id, r.code, r.name
 		ORDER BY CASE r.code WHEN 'owner' THEN 1 WHEN 'manager' THEN 2 WHEN 'cashier' THEN 3 WHEN 'waiter' THEN 4 WHEN 'kitchen' THEN 5 ELSE 6 END`, id)
 	if err != nil {
 		httpx.Fail(w, err)
@@ -206,7 +206,7 @@ func (h *Handler) BrandOverview(w http.ResponseWriter, r *http.Request) {
 	rrows.Close()
 
 	// ---- invoices
-	irows, err := h.DB.Query(ctx, invoiceSelect+` WHERE i.brand_id::text=$1 ORDER BY i.created_at DESC LIMIT 100`, id)
+	irows, err := h.DB.Query(ctx, invoiceSelect+` WHERE i.brand_id=$1::bigint ORDER BY i.created_at DESC LIMIT 100`, id)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -238,7 +238,7 @@ func (h *Handler) BrandOverview(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var lastPaid *time.Time
-	_ = h.DB.QueryRow(ctx, `SELECT max(p.created_at) FROM crm_payments p JOIN crm_invoices i ON i.id=p.invoice_id WHERE i.brand_id::text=$1`, id).Scan(&lastPaid)
+	_ = h.DB.QueryRow(ctx, `SELECT max(p.created_at) FROM crm.payments p JOIN crm.invoices i ON i.id=p.invoice_id WHERE i.brand_id=$1::bigint`, id).Scan(&lastPaid)
 	recent := all
 	if len(recent) > 6 {
 		recent = recent[:6]

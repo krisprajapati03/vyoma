@@ -10,6 +10,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@lucide/vue": "^1.87.0",
     "pinia": "^2.2.6",
     "qrcode": "^1.5.4",
     "vue": "^3.5.13",

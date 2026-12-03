@@ -48,7 +48,7 @@ func (h *Handler) Send(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.TableID != nil {
-		if !httpx.IsUUID(*in.TableID) {
+		if !httpx.IsID(*in.TableID) {
 			httpx.Error(w, http.StatusBadRequest, "choose a table")
 			return
 		}
@@ -57,7 +57,7 @@ func (h *Handler) Send(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusBadRequest, "choose a table, takeaway or delivery")
 		return
 	}
-	if in.OrderID != "" && !httpx.IsUUID(in.OrderID) {
+	if in.OrderID != "" && !httpx.IsID(in.OrderID) {
 		httpx.Error(w, http.StatusBadRequest, "invalid order")
 		return
 	}
@@ -70,7 +70,7 @@ func (h *Handler) Send(w http.ResponseWriter, r *http.Request) {
 	// but is already "served" and never reaches the kitchen.
 	direct := false
 	if in.OrderType == "takeaway" {
-		_ = h.DB.QueryRow(r.Context(), `SELECT takeaway_direct FROM outlets WHERE id::text=$1`, outlet).Scan(&direct)
+		_ = h.DB.QueryRow(r.Context(), `SELECT takeaway_direct FROM core.outlets WHERE id=$1::bigint`, outlet).Scan(&direct)
 	}
 	kotStatus := "new"
 	if direct {
@@ -133,8 +133,8 @@ func (h *Handler) TableOrder(w http.ResponseWriter, r *http.Request) {
 	}
 	var oid string
 	err := h.DB.QueryRow(r.Context(), `
-		SELECT o.id::text FROM orders o JOIN dining_tables t ON t.id=o.table_id
-		WHERE t.id::text=$1 AND t.outlet_id::text=$2 AND o.status IN ('open','billed') ORDER BY o.created_at LIMIT 1`,
+		SELECT o.id::text FROM pos.orders o JOIN catalog.dining_tables t ON t.id=o.table_id
+		WHERE t.id=$1::bigint AND t.outlet_id=$2::bigint AND o.status IN ('open','billed') ORDER BY o.created_at LIMIT 1`,
 		tid, outletOf(r)).Scan(&oid)
 	if errors.Is(err, pgx.ErrNoRows) {
 		httpx.JSON(w, http.StatusOK, map[string]any{"order": nil})
@@ -185,14 +185,14 @@ func (h *Handler) Active(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.DB.Query(r.Context(), `
 		SELECT o.id::text, o.table_id::text, o.order_type, o.order_no, COALESCE(t.name,''), o.status, o.created_at,
 		       o.bill_requested_at IS NOT NULL,
-		       COALESCE((SELECT sum(quantity) FROM order_items i WHERE i.order_id=o.id AND i.status='active'),0),
-		       COALESCE((SELECT sum(quantity*unit_price) FROM order_items i WHERE i.order_id=o.id AND i.status='active'),0),
-		       (SELECT count(*) FROM kots k WHERE k.order_id=o.id AND k.status='ready'),
-		       (SELECT count(*) FROM kots k WHERE k.order_id=o.id AND k.status='pending_approval'),
-		       (SELECT count(*) FROM kots k WHERE k.order_id=o.id AND k.status IN ('new','preparing')),
-		       (SELECT b.id::text FROM bills b WHERE b.order_id=o.id AND b.status='unpaid' LIMIT 1)
-		FROM orders o LEFT JOIN dining_tables t ON t.id=o.table_id
-		WHERE o.outlet_id::text=$1 AND o.status IN ('open','billed') ORDER BY o.created_at`, outletOf(r))
+		       COALESCE((SELECT sum(quantity) FROM pos.order_items i WHERE i.order_id=o.id AND i.status='active'),0),
+		       COALESCE((SELECT sum(quantity*unit_price) FROM pos.order_items i WHERE i.order_id=o.id AND i.status='active'),0),
+		       (SELECT count(*) FROM pos.kots k WHERE k.order_id=o.id AND k.status='ready'),
+		       (SELECT count(*) FROM pos.kots k WHERE k.order_id=o.id AND k.status='pending_approval'),
+		       (SELECT count(*) FROM pos.kots k WHERE k.order_id=o.id AND k.status IN ('new','preparing')),
+		       (SELECT b.id::text FROM pos.bills b WHERE b.order_id=o.id AND b.status='unpaid' LIMIT 1)
+		FROM pos.orders o LEFT JOIN catalog.dining_tables t ON t.id=o.table_id
+		WHERE o.outlet_id=$1::bigint AND o.status IN ('open','billed') ORDER BY o.created_at`, outletOf(r))
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -251,14 +251,14 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	search := strings.TrimSpace(q.Get("q"))
 	rows, err := h.DB.Query(r.Context(), `
 		SELECT o.id::text, o.order_type, o.order_no, COALESCE(t.name,''), o.source, o.status, o.created_at,
-		       COALESCE(b.invoice_no,''), COALESCE(b.grand_total, COALESCE((SELECT sum(quantity*unit_price) FROM order_items i WHERE i.order_id=o.id AND i.status='active'),0)),
-		       COALESCE((SELECT sum(quantity) FROM order_items i WHERE i.order_id=o.id AND i.status='active'),0),
+		       COALESCE(b.invoice_no,''), COALESCE(b.grand_total, COALESCE((SELECT sum(quantity*unit_price) FROM pos.order_items i WHERE i.order_id=o.id AND i.status='active'),0)),
+		       COALESCE((SELECT sum(quantity) FROM pos.order_items i WHERE i.order_id=o.id AND i.status='active'),0),
 		       COALESCE(u.name,'')
-		FROM orders o
-		LEFT JOIN dining_tables t ON t.id=o.table_id
-		LEFT JOIN bills b ON b.order_id=o.id AND b.status <> 'void'
-		LEFT JOIN users u ON u.id=o.created_by
-		WHERE o.outlet_id::text=$1 AND (o.created_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date
+		FROM pos.orders o
+		LEFT JOIN catalog.dining_tables t ON t.id=o.table_id
+		LEFT JOIN pos.bills b ON b.order_id=o.id AND b.status <> 'void'
+		LEFT JOIN core.users u ON u.id=o.created_by
+		WHERE o.outlet_id=$1::bigint AND (o.created_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date
 		  AND ($4 = '' OR o.status = $4)
 		  AND ($5 = '' OR b.invoice_no ILIKE '%'||$5||'%' OR t.name ILIKE '%'||$5||'%' OR o.order_no::text = $5)
 		ORDER BY o.created_at DESC LIMIT 200`, outletOf(r), from, to, status, search)
@@ -287,7 +287,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 // lockOrder loads an open/billed order of this outlet FOR UPDATE inside tx.
 func lockOrder(r *http.Request, tx pgx.Tx, id string) (tableID *string, status string, err error) {
 	err = tx.QueryRow(r.Context(),
-		`SELECT table_id::text, status FROM orders WHERE id::text=$1 AND outlet_id::text=$2 FOR UPDATE`, id, outletOf(r)).Scan(&tableID, &status)
+		`SELECT table_id::text, status FROM pos.orders WHERE id=$1::bigint AND outlet_id=$2::bigint FOR UPDATE`, id, outletOf(r)).Scan(&tableID, &status)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, "", userErr(404, "order not found")
 	}
@@ -300,8 +300,8 @@ func freeTableIfIdle(r *http.Request, tx pgx.Tx, tableID *string) error {
 		return nil
 	}
 	_, err := tx.Exec(r.Context(), `
-		UPDATE dining_tables SET status='free' WHERE id::text=$1 AND status <> 'blocked'
-		  AND NOT EXISTS (SELECT 1 FROM orders WHERE table_id=dining_tables.id AND status IN ('open','billed'))`, *tableID)
+		UPDATE catalog.dining_tables SET status='free' WHERE id=$1::bigint AND status <> 'blocked'
+		  AND NOT EXISTS (SELECT 1 FROM pos.orders WHERE table_id=dining_tables.id AND status IN ('open','billed'))`, *tableID)
 	return err
 }
 
@@ -350,8 +350,8 @@ func (h *Handler) VoidItem(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusConflict, "this order is already closed")
 		return
 	}
-	tag, err := tx.Exec(r.Context(), `UPDATE order_items SET status='void', void_reason=$3, voided_by=$4::uuid
-		WHERE id::text=$1 AND order_id::text=$2 AND status='active'`, iid, oid, reason, c.Subject)
+	tag, err := tx.Exec(r.Context(), `UPDATE pos.order_items SET status='void', void_reason=$3, voided_by=$4::bigint
+		WHERE id=$1::bigint AND order_id=$2::bigint AND status='active'`, iid, oid, reason, c.Subject)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -361,7 +361,7 @@ func (h *Handler) VoidItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var left int
-	if err := tx.QueryRow(r.Context(), `SELECT count(*) FROM order_items WHERE order_id::text=$1 AND status='active'`, oid).Scan(&left); err != nil {
+	if err := tx.QueryRow(r.Context(), `SELECT count(*) FROM pos.order_items WHERE order_id=$1::bigint AND status='active'`, oid).Scan(&left); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -388,14 +388,14 @@ func (h *Handler) VoidItem(w http.ResponseWriter, r *http.Request) {
 
 func cancelOrderTx(r *http.Request, tx pgx.Tx, oid string, tableID *string, reason string) error {
 	ctx := r.Context()
-	if _, err := tx.Exec(ctx, `UPDATE bills SET status='void' WHERE order_id::text=$1 AND status='unpaid'`, oid); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE pos.bills SET status='void' WHERE order_id=$1::bigint AND status='unpaid'`, oid); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE kots SET status='cancelled' WHERE order_id::text=$1 AND status IN ('pending_approval','new','preparing','ready')`, oid); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE pos.kots SET status='cancelled' WHERE order_id=$1::bigint AND status IN ('pending_approval','new','preparing','ready')`, oid); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE orders SET status='cancelled', closed_at=now(), cancelled_by=$3::uuid, cancel_reason=$4,
-		notes=COALESCE(notes||E'\n','')||$2 WHERE id::text=$1`, oid, "cancelled: "+reason, claims(r).Subject, reason); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE pos.orders SET status='cancelled', closed_at=now(), cancelled_by=$3::bigint, cancel_reason=$4,
+		notes=COALESCE(notes||E'\n','')||$2 WHERE id=$1::bigint`, oid, "cancelled: "+reason, claims(r).Subject, reason); err != nil {
 		return err
 	}
 	return freeTableIfIdle(r, tx, tableID)
@@ -435,7 +435,7 @@ func (h *Handler) Cancel(w http.ResponseWriter, r *http.Request) {
 	}
 	var kotNos []int
 	var kitchenBusy bool
-	krows, err := tx.Query(r.Context(), `SELECT kot_no, status IN ('new','preparing','ready') FROM kots WHERE order_id::text=$1 AND status <> 'cancelled' ORDER BY kot_no`, oid)
+	krows, err := tx.Query(r.Context(), `SELECT kot_no, status IN ('new','preparing','ready') FROM pos.kots WHERE order_id=$1::bigint AND status <> 'cancelled' ORDER BY kot_no`, oid)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -458,7 +458,7 @@ func (h *Handler) Cancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// the kots table keeps who/when/why for each KOT that was cancelled together with the order
-	if _, err := tx.Exec(r.Context(), `UPDATE kots SET cancelled_by=$2::uuid, cancelled_at=now(), cancel_reason=$3 WHERE order_id::text=$1 AND status='cancelled' AND cancelled_at IS NULL`,
+	if _, err := tx.Exec(r.Context(), `UPDATE pos.kots SET cancelled_by=$2::bigint, cancelled_at=now(), cancel_reason=$3 WHERE order_id=$1::bigint AND status='cancelled' AND cancelled_at IS NULL`,
 		oid, c.Subject, reason); err != nil {
 		httpx.Fail(w, err)
 		return
@@ -500,7 +500,7 @@ func (h *Handler) Move(w http.ResponseWriter, r *http.Request) {
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
-	if !httpx.IsUUID(in.TableID) {
+	if !httpx.IsID(in.TableID) {
 		httpx.Error(w, http.StatusBadRequest, "choose a table")
 		return
 	}
@@ -520,7 +520,7 @@ func (h *Handler) Move(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var tstatus string
-	err = tx.QueryRow(r.Context(), `SELECT status FROM dining_tables WHERE id::text=$1 AND outlet_id::text=$2 AND is_active FOR UPDATE`, in.TableID, outletOf(r)).Scan(&tstatus)
+	err = tx.QueryRow(r.Context(), `SELECT status FROM catalog.dining_tables WHERE id=$1::bigint AND outlet_id=$2::bigint AND is_active FOR UPDATE`, in.TableID, outletOf(r)).Scan(&tstatus)
 	if errors.Is(err, pgx.ErrNoRows) {
 		httpx.Error(w, http.StatusNotFound, "table not found")
 		return
@@ -529,7 +529,7 @@ func (h *Handler) Move(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var busy bool
-	if err := tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM orders WHERE table_id::text=$1 AND status IN ('open','billed'))`, in.TableID).Scan(&busy); err != nil {
+	if err := tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM pos.orders WHERE table_id=$1::bigint AND status IN ('open','billed'))`, in.TableID).Scan(&busy); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -541,11 +541,11 @@ func (h *Handler) Move(w http.ResponseWriter, r *http.Request) {
 	if status == "billed" {
 		newStatus = "bill_requested"
 	}
-	if _, err := tx.Exec(r.Context(), `UPDATE orders SET table_id=$2::uuid WHERE id::text=$1`, oid, in.TableID); err != nil {
+	if _, err := tx.Exec(r.Context(), `UPDATE pos.orders SET table_id=$2::bigint WHERE id=$1::bigint`, oid, in.TableID); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
-	if _, err := tx.Exec(r.Context(), `UPDATE dining_tables SET status=$2 WHERE id::text=$1`, in.TableID, newStatus); err != nil {
+	if _, err := tx.Exec(r.Context(), `UPDATE catalog.dining_tables SET status=$2 WHERE id=$1::bigint`, in.TableID, newStatus); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -554,7 +554,7 @@ func (h *Handler) Move(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// the QR session (if any) follows the guests to the new table
-	_, _ = tx.Exec(r.Context(), `UPDATE table_sessions SET table_id=$2::uuid WHERE table_id::text=$1 AND status IN ('pending','active')`, *oldTable, in.TableID)
+	_, _ = tx.Exec(r.Context(), `UPDATE qr.table_sessions SET table_id=$2::bigint WHERE table_id=$1::bigint AND status IN ('pending','active')`, *oldTable, in.TableID)
 	if err := tx.Commit(r.Context()); err != nil {
 		httpx.Fail(w, err)
 		return
@@ -581,7 +581,7 @@ func (h *Handler) Merge(w http.ResponseWriter, r *http.Request) {
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
-	if !httpx.IsUUID(in.FromOrderID) || in.FromOrderID == oid {
+	if !httpx.IsID(in.FromOrderID) || in.FromOrderID == oid {
 		httpx.Error(w, http.StatusBadRequest, "choose another running table")
 		return
 	}
@@ -609,7 +609,7 @@ func (h *Handler) Merge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var paidBills int
-	if err := tx.QueryRow(r.Context(), `SELECT count(*) FROM bills WHERE order_id::text = ANY($1) AND status='paid'`, []string{oid, in.FromOrderID}).Scan(&paidBills); err != nil || paidBills > 0 {
+	if err := tx.QueryRow(r.Context(), `SELECT count(*) FROM pos.bills WHERE order_id::text = ANY($1) AND status='paid'`, []string{oid, in.FromOrderID}).Scan(&paidBills); err != nil || paidBills > 0 {
 		httpx.Error(w, http.StatusConflict, "a paid order cannot be merged")
 		return
 	}
@@ -618,11 +618,11 @@ func (h *Handler) Merge(w http.ResponseWriter, r *http.Request) {
 		sql  string
 		args []any
 	}{
-		{`UPDATE order_items SET order_id=$1::uuid WHERE order_id::text=$2`, []any{oid, in.FromOrderID}},
-		{`UPDATE kots SET order_id=$1::uuid WHERE order_id::text=$2`, []any{oid, in.FromOrderID}},
-		{`UPDATE bills SET status='void' WHERE order_id::text=$1 AND status='unpaid'`, []any{in.FromOrderID}},
-		{`UPDATE orders SET status='cancelled', closed_at=now(), notes=COALESCE(notes||E'\n','')||'merged into another table' WHERE id::text=$1`, []any{in.FromOrderID}},
-		{`UPDATE orders SET status='open', bill_requested_at=NULL WHERE id::text=$1`, []any{oid}},
+		{`UPDATE pos.order_items SET order_id=$1::bigint WHERE order_id=$2::bigint`, []any{oid, in.FromOrderID}},
+		{`UPDATE pos.kots SET order_id=$1::bigint WHERE order_id=$2::bigint`, []any{oid, in.FromOrderID}},
+		{`UPDATE pos.bills SET status='void' WHERE order_id=$1::bigint AND status='unpaid'`, []any{in.FromOrderID}},
+		{`UPDATE pos.orders SET status='cancelled', closed_at=now(), notes=COALESCE(notes||E'\n','')||'merged into another table' WHERE id=$1::bigint`, []any{in.FromOrderID}},
+		{`UPDATE pos.orders SET status='open', bill_requested_at=NULL WHERE id=$1::bigint`, []any{oid}},
 	} {
 		if _, err := tx.Exec(r.Context(), st.sql, st.args...); err != nil {
 			httpx.Fail(w, err)
@@ -633,7 +633,7 @@ func (h *Handler) Merge(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, err)
 		return
 	}
-	if _, err := tx.Exec(r.Context(), `UPDATE dining_tables SET status='occupied' WHERE id::text=$1`, *toTable); err != nil {
+	if _, err := tx.Exec(r.Context(), `UPDATE catalog.dining_tables SET status='occupied' WHERE id=$1::bigint`, *toTable); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -660,9 +660,9 @@ func (h *Handler) RequestBill(w http.ResponseWriter, r *http.Request) {
 	var lbl string
 	var total int64
 	err := h.DB.QueryRow(r.Context(), `
-		UPDATE orders o SET bill_requested_at=COALESCE(bill_requested_at, now())
-		WHERE o.id::text=$1 AND o.outlet_id::text=$2 AND o.status IN ('open','billed')
-		RETURNING o.order_type,  COALESCE((SELECT sum(quantity*unit_price) FROM order_items i WHERE i.order_id=o.id AND i.status='active'),0)`,
+		UPDATE pos.orders o SET bill_requested_at=COALESCE(bill_requested_at, now())
+		WHERE o.id=$1::bigint AND o.outlet_id=$2::bigint AND o.status IN ('open','billed')
+		RETURNING o.order_type,  COALESCE((SELECT sum(quantity*unit_price) FROM pos.order_items i WHERE i.order_id=o.id AND i.status='active'),0)`,
 		oid, outletOf(r)).Scan(&lbl, &total)
 	if errors.Is(err, pgx.ErrNoRows) {
 		httpx.Error(w, http.StatusNotFound, "order not found or already closed")
@@ -682,11 +682,11 @@ func (h *Handler) markBillRequested(r *http.Request, outlet, orderID string) {
 	var no int
 	var tname, otype string
 	_ = h.DB.QueryRow(r.Context(), `
-		SELECT o.table_id::text, o.order_type, o.order_no, COALESCE(t.name,'') FROM orders o LEFT JOIN dining_tables t ON t.id=o.table_id WHERE o.id::text=$1`,
+		SELECT o.table_id::text, o.order_type, o.order_no, COALESCE(t.name,'') FROM pos.orders o LEFT JOIN catalog.dining_tables t ON t.id=o.table_id WHERE o.id=$1::bigint`,
 		orderID).Scan(&tableID, &otype, &no, &tname)
 	lbl = label(otype, tname, no)
 	if tableID != nil {
-		_, _ = h.DB.Exec(r.Context(), `UPDATE dining_tables SET status='bill_requested' WHERE id::text=$1 AND status='occupied'`, *tableID)
+		_, _ = h.DB.Exec(r.Context(), `UPDATE catalog.dining_tables SET status='bill_requested' WHERE id=$1::bigint AND status='occupied'`, *tableID)
 	}
 	h.N.Send(r.Context(), outlet, []string{"cashier"}, "bill.requested", "Bill requested: "+lbl, "Please prepare the bill", map[string]any{"order_id": orderID})
 	h.N.Event(outlet, []string{"cashier", "waiter"}, "table.updated", map[string]any{"order_id": orderID})
@@ -694,7 +694,7 @@ func (h *Handler) markBillRequested(r *http.Request, outlet, orderID string) {
 
 // RequestBillFor lets the QR module raise the same request.
 func (h *Handler) RequestBillFor(r *http.Request, outlet, orderID string) error {
-	tag, err := h.DB.Exec(r.Context(), `UPDATE orders SET bill_requested_at=COALESCE(bill_requested_at, now()) WHERE id::text=$1 AND outlet_id::text=$2 AND status IN ('open','billed')`, orderID, outlet)
+	tag, err := h.DB.Exec(r.Context(), `UPDATE pos.orders SET bill_requested_at=COALESCE(bill_requested_at, now()) WHERE id=$1::bigint AND outlet_id=$2::bigint AND status IN ('open','billed')`, orderID, outlet)
 	if err != nil {
 		return err
 	}

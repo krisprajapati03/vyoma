@@ -52,7 +52,7 @@ type moduleInfo struct {
 func (h *Handler) ListModules(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	prices := map[string][2]int64{}
-	rows, err := h.DB.Query(ctx, `SELECT module, price_monthly, price_yearly FROM module_prices`)
+	rows, err := h.DB.Query(ctx, `SELECT module, price_monthly, price_yearly FROM crm.module_prices`)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -69,7 +69,7 @@ func (h *Handler) ListModules(w http.ResponseWriter, r *http.Request) {
 	}
 	rows.Close()
 	descr := map[string]string{}
-	prow, err := h.DB.Query(ctx, `SELECT code, description FROM permissions`)
+	prow, err := h.DB.Query(ctx, `SELECT code, description FROM core.permissions`)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -122,7 +122,7 @@ func (h *Handler) SetModulePrice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := h.DB.Exec(r.Context(), `
-		INSERT INTO module_prices (module, price_monthly, price_yearly) VALUES ($1,$2,$3)
+		INSERT INTO crm.module_prices (module, price_monthly, price_yearly) VALUES ($1,$2,$3)
 		ON CONFLICT (module) DO UPDATE SET price_monthly=$2, price_yearly=$3, updated_at=now()`, key, in.PriceMonthly, in.PriceYearly); err != nil {
 		httpx.Fail(w, err)
 		return

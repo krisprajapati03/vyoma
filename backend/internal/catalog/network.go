@@ -33,12 +33,12 @@ type ipRule struct {
 func (h *Handler) NetworkInfo(w http.ResponseWriter, r *http.Request) {
 	outlet := auth.OutletID(r.Context())
 	var locked bool
-	if err := h.DB.QueryRow(r.Context(), `SELECT ip_lock FROM outlets WHERE id::text=$1`, outlet).Scan(&locked); err != nil {
+	if err := h.DB.QueryRow(r.Context(), `SELECT ip_lock FROM core.outlets WHERE id=$1::bigint`, outlet).Scan(&locked); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
 	rows, err := h.DB.Query(r.Context(),
-		`SELECT id::text, cidr::text, COALESCE(label,''), to_char(created_at,'YYYY-MM-DD"T"HH24:MI:SSOF') FROM outlet_allowed_ips WHERE outlet_id::text=$1 ORDER BY created_at`, outlet)
+		`SELECT id::text, cidr::text, COALESCE(label,''), to_char(created_at,'YYYY-MM-DD"T"HH24:MI:SSOF') FROM core.outlet_allowed_ips WHERE outlet_id=$1::bigint ORDER BY created_at`, outlet)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -125,7 +125,7 @@ func (h *Handler) AddIPRule(w http.ResponseWriter, r *http.Request) {
 	}
 	c := auth.FromContext(r.Context())
 	tag, err := h.DB.Exec(r.Context(), `
-		INSERT INTO outlet_allowed_ips (outlet_id, cidr, label, created_by) VALUES ($1::uuid, $2::cidr, NULLIF($3,''), $4::uuid)
+		INSERT INTO core.outlet_allowed_ips (outlet_id, cidr, label, created_by) VALUES ($1::bigint, $2::cidr, NULLIF($3,''), $4::bigint)
 		ON CONFLICT (outlet_id, cidr) DO UPDATE SET label = COALESCE(NULLIF(EXCLUDED.label,''), outlet_allowed_ips.label)`,
 		auth.OutletID(r.Context()), cidr, in.Label, c.Subject)
 	if err != nil {
@@ -147,7 +147,7 @@ func (h *Handler) DeleteIPRule(w http.ResponseWriter, r *http.Request) {
 	var locked bool
 	var n int
 	if err := h.DB.QueryRow(r.Context(), `
-		SELECT o.ip_lock, (SELECT count(*) FROM outlet_allowed_ips WHERE outlet_id=o.id) FROM outlets o WHERE o.id::text=$1`, outlet).Scan(&locked, &n); err != nil {
+		SELECT o.ip_lock, (SELECT count(*) FROM core.outlet_allowed_ips WHERE outlet_id=o.id) FROM core.outlets o WHERE o.id=$1::bigint`, outlet).Scan(&locked, &n); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -155,7 +155,7 @@ func (h *Handler) DeleteIPRule(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusConflict, "turn the network lock off first, or add another IP before removing the last one")
 		return
 	}
-	if _, err := h.DB.Exec(r.Context(), `DELETE FROM outlet_allowed_ips WHERE id=$1::uuid AND outlet_id::text=$2`, id, outlet); err != nil {
+	if _, err := h.DB.Exec(r.Context(), `DELETE FROM core.outlet_allowed_ips WHERE id=$1::bigint AND outlet_id=$2::bigint`, id, outlet); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -177,7 +177,7 @@ func (h *Handler) SetIPLock(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var n int
-		if err := h.DB.QueryRow(r.Context(), `SELECT count(*) FROM outlet_allowed_ips WHERE outlet_id::text=$1`, outlet).Scan(&n); err != nil {
+		if err := h.DB.QueryRow(r.Context(), `SELECT count(*) FROM core.outlet_allowed_ips WHERE outlet_id=$1::bigint`, outlet).Scan(&n); err != nil {
 			httpx.Fail(w, err)
 			return
 		}
@@ -186,7 +186,7 @@ func (h *Handler) SetIPLock(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if _, err := h.DB.Exec(r.Context(), `UPDATE outlets SET ip_lock=$2 WHERE id::text=$1`, outlet, in.Enabled); err != nil {
+	if _, err := h.DB.Exec(r.Context(), `UPDATE core.outlets SET ip_lock=$2 WHERE id=$1::bigint`, outlet, in.Enabled); err != nil {
 		httpx.Fail(w, err)
 		return
 	}

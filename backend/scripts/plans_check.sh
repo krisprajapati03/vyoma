@@ -90,10 +90,10 @@ expect "negative price refused" 400 $CRM PUT /crm/modules/payroll/price '{"price
 call $CRM GET /crm/modules; grep -q '"key":"payroll"[^}]*"price_monthly":9900' $OUT && ok "payroll price saved" || bad "payroll price saved"
 
 echo "== expiry =="
-sql "update subscriptions set ends_at = now() - interval '1 day' where brand_id='$BRAND'"
+sql "update crm.subscriptions set ends_at = now() - interval '1 day' where brand_id='$BRAND'"
 sleep 6
 expect "within the 3-day grace period the app still works" 200 $TOK GET /categories "" $OUTLET
-sql "update subscriptions set ends_at = now() - interval '10 days' where brand_id='$BRAND'"
+sql "update crm.subscriptions set ends_at = now() - interval '10 days' where brand_id='$BRAND'"
 sleep 11
 expect "after the grace period requests are refused (402)" 402 $TOK GET /categories "" $OUTLET
 CODE=$(curl -s -o $OUT -w "%{http_code}" -X POST $B/api/auth/login -H "$J" -d "{\"email\":\"$EMAIL\",\"password\":\"$PW\",\"app\":\"admin\"}")

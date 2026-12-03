@@ -31,7 +31,7 @@ func (h *Handler) ListSubscriptions(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.DB.Query(r.Context(), `
 		SELECT b.id::text, b.name, b.is_active, cs.id::text, COALESCE(cs.plan_name,''), COALESCE(cs.eff,'none'), COALESCE(cs.billing_cycle,''), cs.ends_at,
 		       CASE WHEN cs.billing_cycle='yearly' THEN COALESCE(cs.price_yearly,0) ELSE COALESCE(cs.price_monthly,0) END, COALESCE(cs.extra_users,0)
-		FROM brands b `+curSub+`
+		FROM core.brands b `+curSub+`
 		WHERE ($1='' OR b.name ILIKE $1 OR b.owner_name ILIKE $1)
 		  AND ($2='' OR COALESCE(cs.eff,'none')=$2)
 		  AND ($3=0 OR (cs.eff IN ('trial','active') AND cs.ends_at BETWEEN now() AND now() + make_interval(days => $3)))
@@ -65,7 +65,7 @@ func (h *Handler) BrandSubscriptions(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rows, err := h.DB.Query(r.Context(), subSelect+` WHERE s.brand_id::text=$1 ORDER BY s.created_at DESC`, id)
+	rows, err := h.DB.Query(r.Context(), subSelect+` WHERE s.brand_id=$1::bigint ORDER BY s.created_at DESC`, id)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -91,9 +91,9 @@ func planFits(r *http.Request, q querier, brandID, planID string, extraUsers int
 	var maxO, maxU, outlets, users int
 	err := q.QueryRow(r.Context(), `
 		SELECT p.name, p.max_outlets, p.max_users,
-		       (SELECT count(*) FROM outlets o WHERE o.brand_id::text=$1 AND o.status<>'closed'),
-		       (SELECT count(*) FROM users u WHERE u.brand_id::text=$1 AND u.is_active)
-		FROM plans p WHERE p.id::text=$2`, brandID, planID).Scan(&name, &maxO, &maxU, &outlets, &users)
+		       (SELECT count(*) FROM core.outlets o WHERE o.brand_id=$1::bigint AND o.status<>'closed'),
+		       (SELECT count(*) FROM core.users u WHERE u.brand_id=$1::bigint AND u.is_active)
+		FROM crm.plans p WHERE p.id=$2::bigint`, brandID, planID).Scan(&name, &maxO, &maxU, &outlets, &users)
 	if err != nil {
 		return "", err
 	}
@@ -135,7 +135,7 @@ func (h *Handler) AssignSubscription(w http.ResponseWriter, r *http.Request) {
 		in.TrialDays = 14
 	}
 	switch {
-	case !httpx.IsUUID(in.PlanID):
+	case !httpx.IsID(in.PlanID):
 		bad(w, "choose a plan")
 		return
 	case !oneOf(in.Status, "trial", "active"):
@@ -161,7 +161,7 @@ func (h *Handler) AssignSubscription(w http.ResponseWriter, r *http.Request) {
 	var planName string
 	var active bool
 	var pm, py int64
-	if err := h.DB.QueryRow(ctx, `SELECT name, is_active, price_monthly, price_yearly FROM plans WHERE id::text=$1`, in.PlanID).Scan(&planName, &active, &pm, &py); err != nil {
+	if err := h.DB.QueryRow(ctx, `SELECT name, is_active, price_monthly, price_yearly FROM crm.plans WHERE id=$1::bigint`, in.PlanID).Scan(&planName, &active, &pm, &py); err != nil {
 		bad(w, "the chosen plan does not exist")
 		return
 	}
@@ -177,7 +177,7 @@ func (h *Handler) AssignSubscription(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(ctx)
 	var lock int
-	if err := tx.QueryRow(ctx, `SELECT 1 FROM brands WHERE id::text=$1 FOR UPDATE`, brandID).Scan(&lock); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT 1 FROM core.brands WHERE id=$1::bigint FOR UPDATE`, brandID).Scan(&lock); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -190,7 +190,7 @@ func (h *Handler) AssignSubscription(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Status == "trial" {
 		var paying bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM subscriptions WHERE brand_id::text=$1 AND status='active' AND ends_at > now())`, brandID).Scan(&paying); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM crm.subscriptions WHERE brand_id=$1::bigint AND status='active' AND ends_at > now())`, brandID).Scan(&paying); err != nil {
 			httpx.Fail(w, err)
 			return
 		}
@@ -199,7 +199,7 @@ func (h *Handler) AssignSubscription(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if _, err := tx.Exec(ctx, `UPDATE subscriptions SET status='cancelled', ends_at=LEAST(ends_at, now()) WHERE brand_id::text=$1 AND status<>'cancelled'`, brandID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE crm.subscriptions SET status='cancelled', ends_at=LEAST(ends_at, now()) WHERE brand_id=$1::bigint AND status<>'cancelled'`, brandID); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -210,8 +210,8 @@ func (h *Handler) AssignSubscription(w http.ResponseWriter, r *http.Request) {
 	}
 	var subID string
 	if err := tx.QueryRow(ctx, `
-		INSERT INTO subscriptions (brand_id, plan_id, status, billing_cycle, starts_at, ends_at, created_by)
-		VALUES ($1::uuid,$2::uuid,$3,$4,$5,$6,$7::uuid) RETURNING id::text`,
+		INSERT INTO crm.subscriptions (brand_id, plan_id, status, billing_cycle, starts_at, ends_at, created_by)
+		VALUES ($1::bigint,$2::bigint,$3,$4,$5,$6,$7::bigint) RETURNING id::text`,
 		brandID, in.PlanID, in.Status, in.BillingCycle, now, ends, actor).Scan(&subID); err != nil {
 		httpx.Fail(w, err)
 		return
@@ -256,7 +256,7 @@ func lockSub(r *http.Request, q querier, id string) (subState, error) {
 	var s subState
 	err := q.QueryRow(r.Context(), `
 		SELECT id::text, brand_id::text, plan_id::text, status, billing_cycle, ends_at, extra_users
-		FROM subscriptions WHERE id::text=$1 FOR UPDATE`, id).Scan(&s.ID, &s.BrandID, &s.PlanID, &s.Status, &s.Cycle, &s.EndsAt, &s.ExtraUsers)
+		FROM crm.subscriptions WHERE id=$1::bigint FOR UPDATE`, id).Scan(&s.ID, &s.BrandID, &s.PlanID, &s.Status, &s.Cycle, &s.EndsAt, &s.ExtraUsers)
 	return s, err
 }
 
@@ -306,7 +306,7 @@ func (h *Handler) RenewSubscription(w http.ResponseWriter, r *http.Request) {
 		if err := tx.QueryRow(ctx, `
 			SELECT p.name, CASE WHEN $2='yearly' THEN p.price_yearly ELSE p.price_monthly END,
 			       CASE WHEN $2='yearly' THEN p.extra_user_yearly ELSE p.extra_user_monthly END
-			FROM plans p WHERE p.id::text=$1`, s.PlanID, s.Cycle).Scan(&name, &price, &extraEach); err != nil {
+			FROM crm.plans p WHERE p.id=$1::bigint`, s.PlanID, s.Cycle).Scan(&name, &price, &extraEach); err != nil {
 			httpx.Fail(w, err)
 			return
 		}
@@ -366,7 +366,7 @@ func (h *Handler) ExtendSubscription(w http.ResponseWriter, r *http.Request) {
 		base = time.Now()
 	}
 	ends := base.Add(time.Duration(in.Days) * 24 * time.Hour)
-	if _, err := tx.Exec(ctx, `UPDATE subscriptions SET ends_at=$2 WHERE id::text=$1`, id, ends); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE crm.subscriptions SET ends_at=$2 WHERE id=$1::bigint`, id, ends); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -399,10 +399,10 @@ func (h *Handler) CancelSubscription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var brandID string
-	err := h.DB.QueryRow(r.Context(), `UPDATE subscriptions SET status='cancelled' WHERE id::text=$1 AND status<>'cancelled' RETURNING brand_id::text`, id).Scan(&brandID)
+	err := h.DB.QueryRow(r.Context(), `UPDATE crm.subscriptions SET status='cancelled' WHERE id=$1::bigint AND status<>'cancelled' RETURNING brand_id::text`, id).Scan(&brandID)
 	if err != nil {
 		var exists bool
-		_ = h.DB.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM subscriptions WHERE id::text=$1)`, id).Scan(&exists)
+		_ = h.DB.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM crm.subscriptions WHERE id=$1::bigint)`, id).Scan(&exists)
 		if exists {
 			conflict(w, "this subscription is already cancelled")
 			return
@@ -428,14 +428,14 @@ func (h *Handler) ChangePlan(w http.ResponseWriter, r *http.Request) {
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
-	if !httpx.IsUUID(in.PlanID) || (in.BillingCycle != "" && !oneOf(in.BillingCycle, "monthly", "yearly")) {
+	if !httpx.IsID(in.PlanID) || (in.BillingCycle != "" && !oneOf(in.BillingCycle, "monthly", "yearly")) {
 		bad(w, "choose a plan and a billing cycle")
 		return
 	}
 	ctx := r.Context()
 	var active bool
 	var planName string
-	if err := h.DB.QueryRow(ctx, `SELECT is_active, name FROM plans WHERE id::text=$1`, in.PlanID).Scan(&active, &planName); err != nil {
+	if err := h.DB.QueryRow(ctx, `SELECT is_active, name FROM crm.plans WHERE id=$1::bigint`, in.PlanID).Scan(&active, &planName); err != nil {
 		bad(w, "the chosen plan does not exist")
 		return
 	}
@@ -469,7 +469,7 @@ func (h *Handler) ChangePlan(w http.ResponseWriter, r *http.Request) {
 	}
 	// extra users stay only if the new plan sells them; otherwise the restaurant must fit the plan's own limit
 	var sellsExtra bool
-	if err := tx.QueryRow(ctx, `SELECT (CASE WHEN $2='yearly' THEN extra_user_yearly ELSE extra_user_monthly END) > 0 FROM plans WHERE id::text=$1`, in.PlanID, cycle).Scan(&sellsExtra); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT (CASE WHEN $2='yearly' THEN extra_user_yearly ELSE extra_user_monthly END) > 0 FROM crm.plans WHERE id=$1::bigint`, in.PlanID, cycle).Scan(&sellsExtra); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -484,14 +484,14 @@ func (h *Handler) ChangePlan(w http.ResponseWriter, r *http.Request) {
 		conflict(w, msg)
 		return
 	}
-	if _, err := tx.Exec(ctx, `UPDATE subscriptions SET status='cancelled', ends_at=LEAST(ends_at, now()) WHERE id::text=$1`, id); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE crm.subscriptions SET status='cancelled', ends_at=LEAST(ends_at, now()) WHERE id=$1::bigint`, id); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
 	var newID string
 	if err := tx.QueryRow(ctx, `
-		INSERT INTO subscriptions (brand_id, plan_id, status, billing_cycle, starts_at, ends_at, created_by, extra_users)
-		VALUES ($1::uuid,$2::uuid,$3,$4,now(),$5,$6::uuid,$7) RETURNING id::text`,
+		INSERT INTO crm.subscriptions (brand_id, plan_id, status, billing_cycle, starts_at, ends_at, created_by, extra_users)
+		VALUES ($1::bigint,$2::bigint,$3,$4,now(),$5,$6::bigint,$7) RETURNING id::text`,
 		s.BrandID, in.PlanID, s.Status, cycle, s.EndsAt, actor, keep).Scan(&newID); err != nil {
 		httpx.Fail(w, err)
 		return

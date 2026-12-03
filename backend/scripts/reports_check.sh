@@ -46,7 +46,7 @@ for p in $PATHS; do
 done
 CODE=$(curl -s -o /dev/null -w "%{http_code}" "$B/api/reports/summary?$R" -H "X-Outlet-ID: $OUTLET")
 if [ "$CODE" = 401 ]; then ok "no token is refused (401)"; else bad "no token wanted 401 got $CODE"; fi
-CODE=$(curl -s -o /dev/null -w "%{http_code}" "$B/api/reports/summary?$R" -H "Authorization: Bearer $OWNER" -H "X-Outlet-ID: 00000000-0000-4000-8000-00000000dead")
+CODE=$(curl -s -o /dev/null -w "%{http_code}" "$B/api/reports/summary?$R" -H "Authorization: Bearer $OWNER" -H "X-Outlet-ID: 999999999")
 case "$CODE" in 400|403|404) ok "foreign outlet id is refused ($CODE)";; *) bad "foreign outlet wanted 4xx got $CODE";; esac
 
 echo "== sales summary 2026-10-01..03 (7 paid bills; unpaid and void bills excluded) =="
@@ -267,7 +267,7 @@ get "$OWNER" "/reports/items/daily?from=2026-01-01&to=2026-01-02&item_id=$PID"
 want "daily: a quiet period is simply empty" "d.days.length" 0
 status "daily: no item chosen" 400 "$OWNER" "/reports/items/daily?$RW"
 status "daily: bad item id" 400 "$OWNER" "/reports/items/daily?$RW&item_id=nope"
-status "daily: unknown item" 404 "$OWNER" "/reports/items/daily?$RW&item_id=00000000-0000-4000-8000-000000000000"
+status "daily: unknown item" 404 "$OWNER" "/reports/items/daily?$RW&item_id=999999999"
 status "daily: cashier refused" 403 "$CASHIER" "/reports/items/daily?$RW&item_id=$PID"
 status "daily: manager allowed" 200 "$MANAGER" "/reports/items/daily?$RW&item_id=$PID"
 get "$OWNER" "/reports/items?$RW&format=csv"

@@ -25,13 +25,13 @@ type employee struct {
 const empSelect = `SELECT e.id::text, e.name, COALESCE(e.phone,''), COALESCE(e.designation,''),
 	COALESCE(to_char(e.joining_date,'YYYY-MM-DD'),''), e.salary_type, e.base_salary, e.user_id::text,
 	COALESCE(u.name,''), e.is_active, COALESCE(e.notes,'')
-	FROM employees e LEFT JOIN users u ON u.id=e.user_id `
+	FROM hr.employees e LEFT JOIN core.users u ON u.id=e.user_id `
 
 func (h *Handler) ListEmployees(w http.ResponseWriter, r *http.Request) {
 	q := "%" + strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q"))) + "%"
 	active := r.URL.Query().Get("active") // "", "1", "0"
 	rows, err := h.DB.Query(r.Context(), empSelect+`
-		WHERE e.outlet_id::text=$1
+		WHERE e.outlet_id=$1::bigint
 		  AND (lower(e.name) LIKE $2 OR lower(COALESCE(e.phone,'')) LIKE $2 OR lower(COALESCE(e.designation,'')) LIKE $2)
 		  AND ($3='' OR ($3='1' AND e.is_active) OR ($3='0' AND NOT e.is_active))
 		ORDER BY e.is_active DESC, lower(e.name)`, auth.OutletID(r.Context()), q, active)
@@ -99,12 +99,12 @@ func (h *Handler) validEmployee(w http.ResponseWriter, r *http.Request, in *empl
 			in.UserID = nil
 		}
 		if in.UserID != nil {
-			if !httpx.IsUUID(*in.UserID) {
+			if !httpx.IsID(*in.UserID) {
 				bad(w, "invalid login user")
 				return false
 			}
 			var n int
-			err := h.DB.QueryRow(r.Context(), `SELECT count(*) FROM users WHERE id=$1::uuid AND brand_id::text=$2`,
+			err := h.DB.QueryRow(r.Context(), `SELECT count(*) FROM core.users WHERE id=$1::bigint AND brand_id=$2::bigint`,
 				*in.UserID, auth.FromContext(r.Context()).BrandID).Scan(&n)
 			if err != nil || n == 0 {
 				bad(w, "this login user does not exist")
@@ -127,8 +127,8 @@ func (h *Handler) CreateEmployee(w http.ResponseWriter, r *http.Request) {
 	}
 	var id string
 	err := h.DB.QueryRow(r.Context(), `
-		INSERT INTO employees (outlet_id, user_id, name, phone, designation, joining_date, salary_type, base_salary, is_active, notes)
-		VALUES ($1::uuid,$2::uuid,$3,NULLIF($4,''),NULLIF($5,''),NULLIF($6,'')::date,$7,$8,$9,NULLIF($10,'')) RETURNING id::text`,
+		INSERT INTO hr.employees (outlet_id, user_id, name, phone, designation, joining_date, salary_type, base_salary, is_active, notes)
+		VALUES ($1::bigint,$2::bigint,$3,NULLIF($4,''),NULLIF($5,''),NULLIF($6,'')::date,$7,$8,$9,NULLIF($10,'')) RETURNING id::text`,
 		auth.OutletID(r.Context()), in.UserID, in.Name, in.Phone, in.Designation, in.JoiningDate, in.SalaryType, in.BaseSalary, active, in.Notes).Scan(&id)
 	if err != nil {
 		if isDup(err) {
@@ -156,9 +156,9 @@ func (h *Handler) UpdateEmployee(w http.ResponseWriter, r *http.Request) {
 		active = *in.IsActive
 	}
 	tag, err := h.DB.Exec(r.Context(), `
-		UPDATE employees SET user_id=$3::uuid, name=$4, phone=NULLIF($5,''), designation=NULLIF($6,''),
+		UPDATE hr.employees SET user_id=$3::bigint, name=$4, phone=NULLIF($5,''), designation=NULLIF($6,''),
 		  joining_date=NULLIF($7,'')::date, salary_type=$8, base_salary=$9, is_active=$10, notes=NULLIF($11,'')
-		WHERE id=$1::uuid AND outlet_id::text=$2`,
+		WHERE id=$1::bigint AND outlet_id=$2::bigint`,
 		id, auth.OutletID(r.Context()), in.UserID, in.Name, in.Phone, in.Designation, in.JoiningDate, in.SalaryType, in.BaseSalary, active, in.Notes)
 	if err != nil {
 		if isDup(err) {
@@ -183,9 +183,9 @@ func (h *Handler) DeleteEmployee(w http.ResponseWriter, r *http.Request) {
 	}
 	var used int
 	if err := h.DB.QueryRow(r.Context(), `
-		SELECT (SELECT count(*) FROM attendance WHERE employee_id=$1::uuid)
-		     + (SELECT count(*) FROM salary_advances WHERE employee_id=$1::uuid)
-		     + (SELECT count(*) FROM payroll_lines WHERE employee_id=$1::uuid)`, id).Scan(&used); err != nil {
+		SELECT (SELECT count(*) FROM hr.attendance WHERE employee_id=$1::bigint)
+		     + (SELECT count(*) FROM hr.salary_advances WHERE employee_id=$1::bigint)
+		     + (SELECT count(*) FROM hr.payroll_lines WHERE employee_id=$1::bigint)`, id).Scan(&used); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -193,7 +193,7 @@ func (h *Handler) DeleteEmployee(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusConflict, "this employee has attendance or salary records. Mark them inactive instead of deleting")
 		return
 	}
-	tag, err := h.DB.Exec(r.Context(), `DELETE FROM employees WHERE id=$1::uuid AND outlet_id::text=$2`, id, auth.OutletID(r.Context()))
+	tag, err := h.DB.Exec(r.Context(), `DELETE FROM hr.employees WHERE id=$1::bigint AND outlet_id=$2::bigint`, id, auth.OutletID(r.Context()))
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -209,8 +209,8 @@ func (h *Handler) DeleteEmployee(w http.ResponseWriter, r *http.Request) {
 // ListLoginUsers lists users of the brand who can be linked to an employee.
 func (h *Handler) ListLoginUsers(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.DB.Query(r.Context(), `
-		SELECT u.id::text, u.name FROM users u
-		WHERE u.brand_id::text=$1 AND u.is_active
+		SELECT u.id::text, u.name FROM core.users u
+		WHERE u.brand_id=$1::bigint AND u.is_active
 		ORDER BY lower(u.name)`, auth.FromContext(r.Context()).BrandID)
 	if err != nil {
 		httpx.Fail(w, err)
