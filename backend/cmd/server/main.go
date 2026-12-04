@@ -12,6 +12,7 @@ import (
 
 	"github.com/crew/online-pos/backend/internal/auth"
 	"github.com/crew/online-pos/backend/internal/config"
+	"github.com/crew/online-pos/backend/internal/crm"
 	"github.com/crew/online-pos/backend/internal/db"
 	"github.com/crew/online-pos/backend/internal/httpx"
 	"github.com/crew/online-pos/backend/internal/notify"
@@ -124,6 +125,7 @@ func main() {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	go keepAlive(ctx)
+	go crm.New(pool).RunLifecycle(ctx) // lead stages follow each restaurant's subscription (trial ended, not renewed...)
 	go func() {
 		log.Printf("API listening on %s (%s)", cfg.HTTPAddr, cfg.Env)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

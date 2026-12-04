@@ -15,6 +15,8 @@ export DATABASE_URL="postgres://pos:pos_local_pass@localhost:5433/$DB?sslmode=di
 export DATABASE_URL_UNPOOLED="$DATABASE_URL"
 # the check scripts keep photos in the test database, never in the real Cloudinary account
 export CLOUDINARY_CLOUD_NAME= CLOUDINARY_API_KEY= CLOUDINARY_API_SECRET=
+# lead-capture route of the CRM check (the server and the script both read this)
+export MARKETING_SERVICE_TOKEN=test-marketing-token-1234567890
 
 go build -o bin/server.exe ./cmd/server || exit 1
 

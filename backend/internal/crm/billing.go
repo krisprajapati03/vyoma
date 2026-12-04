@@ -122,7 +122,7 @@ func applyPeriod(r *http.Request, q querier, s subState) (time.Time, error) {
 	if err != nil {
 		return ends, err
 	}
-	leadForward(r, q, s.BrandID, "paid")
+	syncLeadStage(r, q, s.BrandID)
 	return ends, nil
 }
 
@@ -505,7 +505,7 @@ func (h *Handler) RecordPayment(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		} else {
-			leadForward(r, tx, brandID, "paid")
+			syncLeadStage(r, tx, brandID)
 		}
 	}
 	if err := audit(ctx, tx, actor, "payment.record", "invoice", id, map[string]any{

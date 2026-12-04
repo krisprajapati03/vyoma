@@ -127,7 +127,7 @@ func (h *Handler) doOnboard(w http.ResponseWriter, r *http.Request, in *onboardI
 	}
 	var leadName string
 	var linked bool
-	err0 := h.DB.QueryRow(ctx, `SELECT business_name, EXISTS (SELECT 1 FROM core.brands WHERE lead_id=leads.id) FROM crm.leads WHERE id=$1::bigint`, in.LeadID).Scan(&leadName, &linked)
+	err0 := h.DB.QueryRow(ctx, `SELECT business_name, EXISTS (SELECT 1 FROM core.brands WHERE lead_id=leads.id) FROM crm.leads WHERE id=$1::bigint AND deleted_at IS NULL`, in.LeadID).Scan(&leadName, &linked)
 	if err0 != nil {
 		bad(w, "the lead does not exist")
 		return
@@ -191,7 +191,7 @@ func (h *Handler) doOnboard(w http.ResponseWriter, r *http.Request, in *onboardI
 		}
 	}
 	// the lead is now a customer on trial (a "lost" lead that comes back is revived too)
-	if _, err := tx.Exec(ctx, `UPDATE crm.leads SET stage='trial' WHERE id=$1::bigint AND stage<>'paid'`, in.LeadID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE crm.leads SET stage='trial', lost_reason=NULL WHERE id=$1::bigint AND stage<>'paid'`, in.LeadID); err != nil {
 		httpx.Fail(w, err)
 		return
 	}

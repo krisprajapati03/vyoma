@@ -218,7 +218,7 @@ func (h *Handler) AssignSubscription(w http.ResponseWriter, r *http.Request) {
 	}
 	var invoiceID string
 	if in.Status == "active" {
-		leadForward(r, tx, brandID, "paid")
+		syncLeadStage(r, tx, brandID)
 		if in.Invoice {
 			price := pm
 			if in.BillingCycle == "yearly" {
@@ -231,7 +231,7 @@ func (h *Handler) AssignSubscription(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	} else {
-		leadForward(r, tx, brandID, "trial")
+		syncLeadStage(r, tx, brandID)
 	}
 	if err := audit(ctx, tx, actor, "subscription.assign", "subscription", subID, map[string]any{
 		"brand_id": brandID, "plan": planName, "status": in.Status, "cycle": in.BillingCycle, "ends_at": ends, "invoice_id": invoiceID}); err != nil {
@@ -370,6 +370,7 @@ func (h *Handler) ExtendSubscription(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, err)
 		return
 	}
+	syncLeadStage(r, tx, s.BrandID)
 	if err := audit(ctx, tx, actorOf(r).ID, "subscription.extend", "subscription", id, map[string]any{
 		"brand_id": s.BrandID, "days": in.Days, "from": s.EndsAt, "to": ends, "reason": in.Reason}); err != nil {
 		httpx.Fail(w, err)
@@ -410,6 +411,7 @@ func (h *Handler) CancelSubscription(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, err)
 		return
 	}
+	syncLeadStage(r, h.DB, brandID)
 	h.auditNow(r, "subscription.cancel", "subscription", id, map[string]any{"brand_id": brandID, "reason": in.Reason})
 	httpx.JSON(w, http.StatusOK, map[string]string{"status": "cancelled"})
 }
@@ -496,6 +498,7 @@ func (h *Handler) ChangePlan(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, err)
 		return
 	}
+	syncLeadStage(r, tx, s.BrandID)
 	if err := audit(ctx, tx, actor, "subscription.change_plan", "subscription", newID, map[string]any{
 		"brand_id": s.BrandID, "from_subscription": id, "plan": planName, "cycle": cycle, "extra_users": keep}); err != nil {
 		httpx.Fail(w, err)

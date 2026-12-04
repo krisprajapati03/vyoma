@@ -142,3 +142,12 @@ the frontend builds; screens work at 390px and 1280px; no color codes outside th
 - Env vars (backend/.env locally, Render environment in production): `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`,
   `CLOUDINARY_API_SECRET`. The secret is never committed and never sent to a browser; uploads are signed on the server.
 - Without these vars (local dev, `run_all_checks.sh` blanks them) photos are kept in the database (`item_images.data`).
+
+## CRM lead flow (migration 10, Dec 2026)
+- Stages: new, contacted, demo, demo_done (sales sets them) -> trial, trial_expired, paid, not_renewed (follow the restaurant's subscription) and lost (needs a reason). `lifecycle.go` syncs them right after every subscription/payment change and every hour (`RunLifecycle`, started in main.go). No cron gate on the DB name.
+- Calls and follow-ups: `crm.lead_activities` (kind, outcome, talk time, optional reminder). A first call moves new -> contacted, outcome demo_booked -> demo. `GET /crm/reminders` = overdue + due today.
+- One phone = one lead: `crm.norm_phone()` (SQL) strips +91/0/spaces; a create with a known phone becomes a re-enquiry (`duplicate:true`), a lost lead is reopened. Creates are serialised per phone with an advisory lock (no DB unique index because old data may hold duplicates).
+- Source + UTM on every lead. `POST /api/marketing/leads/capture` (header X-Service-Token = MARKETING_SERVICE_TOKEN, server-to-server only, 60/min per IP, off when the token is empty) creates unowned hot leads and can do nothing else.
+- Owner: manual only; every change is in `crm.lead_owner_history` and on the timeline; sales can claim an unowned lead.
+- Delete is soft (`deleted_at`); every lead query must keep `deleted_at IS NULL`.
+- Reports (`reports.view`; `reports.all` = super admin sees everybody): /crm/reports/agents, /sources, /call-attempts.

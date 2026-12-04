@@ -23,8 +23,11 @@ func (h *Handler) Dashboard(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{}
 
 	if Can(role, "leads.view") {
-		stages := map[string]int{"new": 0, "demo": 0, "trial": 0, "paid": 0, "lost": 0}
-		rows, err := h.DB.Query(ctx, `SELECT stage, count(*) FROM crm.leads GROUP BY stage`)
+		stages := map[string]int{}
+		for _, s := range leadStages {
+			stages[s] = 0
+		}
+		rows, err := h.DB.Query(ctx, `SELECT stage, count(*) FROM crm.leads WHERE deleted_at IS NULL GROUP BY stage`)
 		if err != nil {
 			httpx.Fail(w, err)
 			return

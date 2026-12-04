@@ -187,7 +187,7 @@ func (h *Handler) dashboardExtras(ctx context.Context, role string, out map[stri
 			SELECT l.business_name, l.stage, COALESCE(u.name,''), l.owner_id IS NULL,
 			       GREATEST(l.updated_at, COALESCE((SELECT max(n.created_at) FROM crm.lead_notes n WHERE n.lead_id=l.id), l.created_at))
 			FROM crm.leads l LEFT JOIN crm.users u ON u.id=l.owner_id
-			WHERE l.stage IN ('new','demo')
+			WHERE l.stage IN ('new','contacted','demo','demo_done') AND l.deleted_at IS NULL
 			  AND NOT EXISTS (SELECT 1 FROM core.brands b WHERE b.lead_id=l.id)
 			  AND (l.owner_id IS NULL
 			       OR GREATEST(l.updated_at, COALESCE((SELECT max(n.created_at) FROM crm.lead_notes n WHERE n.lead_id=l.id), l.created_at)) < now() - interval '3 days')
@@ -399,6 +399,9 @@ var actionText = map[string]string{
 	"lead.stage":                     "moved a lead",
 	"lead.note":                      "wrote a lead note",
 	"lead.delete":                    "deleted a lead",
+	"lead.claim":                     "claimed a lead",
+	"lead.activity":                  "logged a call or follow-up",
+	"lead.reenquiry":                 "got a re-enquiry on a lead",
 	"outlet.create":                  "added an outlet",
 	"outlet.update":                  "edited an outlet",
 	"outlet.status":                  "changed an outlet status",

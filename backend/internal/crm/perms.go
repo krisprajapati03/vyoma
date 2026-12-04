@@ -12,6 +12,7 @@ var rolePerms = map[string][]string{
 		"brands.view", "brands.write", "outlets.write",
 		"plans.view",
 		"subscriptions.view", "subscriptions.trial",
+		"reports.view",
 	},
 	"support": {
 		"dashboard.view",
@@ -41,6 +42,7 @@ var allPerms = []string{
 	"users.reset",
 	"team.manage",
 	"audit.view",
+	"reports.view", "reports.all", // reports.all = see everybody's numbers; reports.view alone = only your own
 }
 
 var validRoles = []string{"super_admin", "sales", "support", "finance"}

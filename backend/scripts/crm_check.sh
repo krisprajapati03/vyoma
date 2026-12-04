@@ -94,6 +94,9 @@ matrix "POST tickets"         POST /crm/tickets '{}' y n y n
 matrix "GET team"             GET /crm/team ""       y n n n
 matrix "POST team"            POST /crm/team '{}'    y n n n
 matrix "GET audit"            GET /crm/audit ""      y n n n
+matrix "GET reports agents"   GET /crm/reports/agents "" y y n n
+matrix "GET reminders"        GET /crm/reminders ""  y y n n
+matrix "claim lead"           POST /crm/leads/$Z/claim '{}' y y n n
 
 echo "== plans (super admin) =="
 call $ADMIN GET /crm/plans
@@ -107,15 +110,23 @@ expect "duplicate plan code refused" 409 $ADMIN POST /crm/plans "{\"code\":\"$PC
 expect "bad plan refused" 400 $ADMIN POST /crm/plans '{"code":"X","name":"","max_outlets":0,"max_users":0}'
 expect "update plan" 200 $ADMIN PUT /crm/plans/$PLAN '{"name":"Test Plan 2","price_monthly":12000,"price_yearly":120000,"max_outlets":2,"max_users":5,"features":{"qr_ordering":true,"inventory":true}}'
 expect "deactivate plan" 200 $ADMIN POST /crm/plans/$PLAN/active '{"is_active":false}'
-expect "lead for the deactivated-plan test" 201 $SALES POST /crm/leads "{\"business_name\":\"Zed $RUN\",\"contact_name\":\"Zed\",\"phone\":\"9876543210\"}"
+PHONE_Z=$(printf '9%09d' $((RUN % 1000000000))); PHONE_A=$(printf '8%09d' $((RUN % 1000000000))); PHONE_C=$(printf '7%09d' $((RUN % 1000000000)))
+expect "lead for the deactivated-plan test" 201 $SALES POST /crm/leads "{\"business_name\":\"Zed $RUN\",\"contact_name\":\"Zed\",\"phone\":\"$PHONE_Z\"}"
 ZLEAD=$(field id)
 expect "onboarding without a lead is refused" 400 $SALES POST /crm/onboarding "{\"brand\":{\"name\":\"Zed\"},\"outlet\":{\"city\":\"Pune\",\"state_code\":\"27\"},\"owner\":{\"name\":\"Zed\",\"email\":\"zed.$RUN@x.com\",\"phone\":\"9876543210\"},\"plan_id\":\"$STARTER\"}"
 expect "sales cannot onboard on a deactivated plan" 400 $SALES POST /crm/onboarding "{\"lead_id\":\"$ZLEAD\",\"brand\":{\"name\":\"Zed\"},\"outlet\":{\"name\":\"Zed Main\",\"code\":\"MAIN\",\"city\":\"Pune\",\"state_code\":\"27\"},\"owner\":{\"name\":\"Zed\",\"email\":\"zed.$RUN@x.com\",\"phone\":\"9876543210\"},\"plan_id\":\"$PLAN\"}"
 expect "reactivate plan" 200 $ADMIN POST /crm/plans/$PLAN/active '{"is_active":true}'
 
 echo "== leads (sales) =="
-expect "create lead" 201 $SALES POST /crm/leads "{\"business_name\":\"Spice Route $RUN\",\"contact_name\":\"Ravi\",\"phone\":\"9876543210\",\"city\":\"Pune\"}"
+expect "create lead" 201 $SALES POST /crm/leads "{\"business_name\":\"Spice Route $RUN\",\"contact_name\":\"Ravi\",\"phone\":\"$PHONE_A\",\"city\":\"Pune\"}"
 LEAD=$(field id)
+has '"source":"manual"' && ok "lead source defaults to manual" || bad "lead source default"
+expect "same phone with +91 and spaces is a re-enquiry, not a new lead" 200 $SALES POST /crm/leads "{\"business_name\":\"Other name\",\"contact_name\":\"Ravi\",\"phone\":\"+91 ${PHONE_A:0:5} ${PHONE_A:5}\",\"notes\":\"called again\"}"
+has '"duplicate":true' && has "\"id\":\"$LEAD\"" && ok "duplicate returns the existing lead" || bad "duplicate returns the existing lead"
+expect "unknown source refused" 400 $SALES POST /crm/leads "{\"business_name\":\"S\",\"contact_name\":\"S\",\"phone\":\"$PHONE_C\",\"source\":\"carrier-pigeon\"}"
+expect "second lead (other phone)" 201 $SALES POST /crm/leads "{\"business_name\":\"Second $RUN\",\"contact_name\":\"Sam\",\"phone\":\"$PHONE_C\",\"source\":\"referral\"}"
+LEAD2=$(field id)
+expect "editing a lead to a phone another lead has is refused" 409 $SALES PUT /crm/leads/$LEAD2 "{\"business_name\":\"Second $RUN\",\"contact_name\":\"Sam\",\"phone\":\"$PHONE_A\"}"
 expect "lead needs a valid phone" 400 $SALES POST /crm/leads '{"business_name":"A","contact_name":"B","phone":"x"}'
 expect "lead to demo" 200 $SALES POST /crm/leads/$LEAD/stage '{"stage":"demo"}'
 expect "bad stage refused" 400 $SALES POST /crm/leads/$LEAD/stage '{"stage":"won"}'
@@ -124,6 +135,76 @@ expect "search leads" 200 $SALES GET "/crm/leads?q=Spice%20Route%20$RUN&stage=de
 has "$LEAD" && ok "search finds the lead" || bad "search finds the lead"
 expect "lead detail has notes" 200 $SALES GET /crm/leads/$LEAD
 has "Asked for a quote" && ok "note stored" || bad "note stored"
+has "Re-enquiry from manual" && ok "re-enquiry written on the lead" || bad "re-enquiry note"
+
+echo "== lead activities, reminders, stages, owner, soft delete =="
+for s in contacted demo_done trial_expired not_renewed; do
+  expect "stage $s accepted" 200 $SALES POST /crm/leads/$LEAD2/stage "{\"stage\":\"$s\"}"
+done
+expect "lost with a reason" 200 $SALES POST /crm/leads/$LEAD2/stage '{"stage":"lost","reason":"too expensive"}'
+call $SALES GET /crm/leads/$LEAD2; has '"lost_reason":"too expensive"' && ok "lost reason stored" || bad "lost reason stored"
+expect "back to new" 200 $SALES POST /crm/leads/$LEAD2/stage '{"stage":"new"}'
+expect "bad activity kind refused" 400 $SALES POST /crm/leads/$LEAD2/activities '{"kind":"telepathy","notes":"x"}'
+expect "empty activity refused" 400 $SALES POST /crm/leads/$LEAD2/activities '{"kind":"call"}'
+expect "log a call" 201 $SALES POST /crm/leads/$LEAD2/activities '{"kind":"call","outcome":"connected","duration_sec":240,"notes":"wants a demo"}'
+has '"stage":"contacted"' && ok "first call moves the lead new -> contacted" || bad "first call moves the lead"
+RAT=$(date -u -d '-1 minute' +%Y-%m-%dT%H:%M:%SZ)
+expect "follow-up with a reminder" 201 $SALES POST /crm/leads/$LEAD2/activities "{\"kind\":\"follow_up\",\"outcome\":\"callback\",\"notes\":\"call after lunch\",\"remind_at\":\"$RAT\"}"
+ACT=$(sed -E 's/.*"activity":\{"id":"([0-9]+)".*/\1/' "$OUT")
+expect "reminder far in the past refused" 400 $SALES POST /crm/leads/$LEAD2/activities '{"kind":"follow_up","notes":"x","remind_at":"2020-01-01T00:00:00Z"}'
+expect "my reminders" 200 $SALES GET /crm/reminders
+has "Second $RUN" && ok "due reminder is listed" || bad "due reminder is listed"
+expect "mark reminder done" 204 $SALES POST /crm/reminders/$ACT/done
+call $SALES GET /crm/reminders; has "Second $RUN" && bad "done reminder still listed" || ok "done reminder disappears"
+expect "support cannot log activity" 403 $SUPPORT POST /crm/leads/$LEAD2/activities '{"kind":"call","notes":"x"}'
+expect "demo_booked moves the lead to demo" 201 $SALES POST /crm/leads/$LEAD2/activities '{"kind":"call","outcome":"demo_booked"}'
+has '"stage":"demo"' && ok "demo_booked -> demo" || bad "demo_booked -> demo"
+call $SALES GET /crm/leads/$LEAD2; has '"activities":\[' && has '"calls":2' && ok "lead detail has activities and call count" || bad "lead detail activities"
+expect "unassign the lead" 200 $SALES PUT /crm/leads/$LEAD2 "{\"business_name\":\"Second $RUN\",\"contact_name\":\"Sam\",\"phone\":\"$PHONE_C\",\"owner_id\":null,\"stage\":\"demo\"}"
+expect "claim an unowned lead" 200 $SALES POST /crm/leads/$LEAD2/claim
+expect "claim again refused" 409 $SALES POST /crm/leads/$LEAD2/claim
+expect "owner history" 200 $SALES GET /crm/leads/$LEAD2/owner-history
+has '"to":"Test sales"' && ok "owner history records the claim" || bad "owner history"
+expect "finance cannot claim" 403 $FINANCE POST /crm/leads/$LEAD2/claim
+expect "soft delete a lead" 204 $SALES DELETE /crm/leads/$LEAD2
+expect "deleted lead is gone from detail" 404 $SALES GET /crm/leads/$LEAD2
+call $SALES GET "/crm/leads?q=Second%20$RUN"; has "Second $RUN" && bad "deleted lead still listed" || ok "deleted lead hidden from the list"
+expect "a deleted lead's phone can start a new lead" 201 $SALES POST /crm/leads "{\"business_name\":\"Second again $RUN\",\"contact_name\":\"Sam\",\"phone\":\"$PHONE_C\"}"
+
+echo "== website lead capture (service token) =="
+MT=${MARKETING_SERVICE_TOKEN:-}
+if [ -n "$MT" ]; then
+  PHONE_W=$(printf '6%09d' $((RUN % 1000000000)))
+  CAP="{\"contact_name\":\"Web Visitor\",\"phone\":\"$PHONE_W\",\"source\":\"website\",\"utm_campaign\":\"diwali-$RUN\",\"message\":\"Need POS for 2 outlets\",\"owner_id\":\"1\",\"stage\":\"paid\"}"
+  CODE=$(curl -s -o "$OUT" -w "%{http_code}" -X POST $B/api/marketing/leads/capture -H "$J" -d "$CAP"); check "capture without token refused" 401 "$CODE"
+  CODE=$(curl -s -o "$OUT" -w "%{http_code}" -X POST $B/api/marketing/leads/capture -H "$J" -H "X-Service-Token: wrong-token-wrong-token" -d "$CAP"); check "capture with a wrong token refused" 401 "$CODE"
+  CODE=$(curl -s -o "$OUT" -w "%{http_code}" -X POST $B/api/marketing/leads/capture -H "$J" -H "X-Service-Token: $MT" -d "$CAP"); check "capture creates a lead" 201 "$CODE"
+  WID=$(field id)
+  CODE=$(curl -s -o "$OUT" -w "%{http_code}" -X POST $B/api/marketing/leads/capture -H "$J" -H "X-Service-Token: $MT" -d "$CAP"); check "capture again = re-enquiry" 200 "$CODE"
+  has '"created":false' && ok "second capture reports created:false" || bad "second capture"
+  CODE=$(curl -s -o "$OUT" -w "%{http_code}" -X POST $B/api/marketing/leads/capture -H "$J" -H "X-Service-Token: $MT" -d '{"contact_name":"No phone"}'); check "capture without phone refused" 400 "$CODE"
+  CODE=$(curl -s -o "$OUT" -w "%{http_code}" -H "X-Service-Token: $MT" $B/api/crm/leads); check "service token cannot read CRM routes" 401 "$CODE"
+  call $SALES GET /crm/leads/$WID
+  has '"source":"website"' && has '"is_hot":true' && has '"owner_id":null' && has '"stage":"new"' && has '"reenquiry_count":1' && ok "captured lead is hot, unowned, in stage new, one re-enquiry" || bad "captured lead fields"
+else
+  echo "  (skipped: set MARKETING_SERVICE_TOKEN on the server and in this shell)"
+fi
+
+echo "== sales reports =="
+expect "agent report (sales, own numbers)" 200 $SALES GET /crm/reports/agents
+has '"name":"Test sales"' && ok "agent report has my row" || bad "agent report row"
+has '"name":"Test support"' && bad "sales must see only themselves" || ok "sales sees only their own row"
+expect "agent report (admin, everybody)" 200 $ADMIN GET "/crm/reports/agents?from=2026-01-01&to=2026-12-31"
+has '"calls":' && ok "agent report has calls" || bad "agent report calls"
+expect "bad date refused" 400 $SALES GET "/crm/reports/agents?from=yesterday"
+expect "end before start refused" 400 $SALES GET "/crm/reports/agents?from=2026-12-02&to=2026-12-01"
+expect "source report" 200 $SALES GET /crm/reports/sources
+has '"source":"manual"' && ok "source report groups by source" || bad "source report"
+expect "call attempts" 200 $SALES GET "/crm/reports/call-attempts?bucket=0"
+has '"buckets":\[' && ok "call attempts buckets" || bad "call attempts buckets"
+expect "bad bucket refused" 400 $SALES GET "/crm/reports/call-attempts?bucket=9"
+denied "support reports" $SUPPORT GET /crm/reports/agents ""
+denied "finance reports" $FINANCE GET /crm/reports/sources ""
 
 echo "== onboarding: brand + outlet + owner + trial in one transaction =="
 OEMAIL="owner.$RUN@x.com"

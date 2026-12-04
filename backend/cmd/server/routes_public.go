@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/crew/online-pos/backend/internal/catalog"
+	"github.com/crew/online-pos/backend/internal/crm"
 	"github.com/crew/online-pos/backend/internal/qr"
 	"github.com/go-chi/chi/v5"
 )
@@ -24,4 +25,8 @@ func registerPublic(r chi.Router, d *Deps) {
 
 	// a bill shared with the customer on WhatsApp: a long secret token in the link, read-only page
 	r.Get("/public/bill/{token}", d.Orders.PublicBill)
+
+	// lead capture for our website / WhatsApp bot / ad forms: server-to-server with MARKETING_SERVICE_TOKEN,
+	// can only create leads. Off when the token is not set.
+	r.With(crm.MarketingAuth(d.Cfg.MarketingToken)).Post("/marketing/leads/capture", crm.New(d.DB).CaptureLead)
 }

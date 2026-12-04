@@ -27,6 +27,16 @@ func registerCRM(r chi.Router, d *Deps) {
 	r.With(req("leads.write")).Post("/crm/leads/{id}/stage", h.SetLeadStage)
 	r.With(req("leads.write")).Post("/crm/leads/{id}/notes", h.AddLeadNote)
 	r.With(req("leads.write")).Delete("/crm/leads/{id}", h.DeleteLead)
+	r.With(req("leads.write")).Post("/crm/leads/{id}/claim", h.ClaimLead)
+	r.With(req("leads.view")).Get("/crm/leads/{id}/owner-history", h.OwnerHistory)
+	r.With(req("leads.write")).Post("/crm/leads/{id}/activities", h.AddActivity)
+	r.With(req("leads.view")).Get("/crm/reminders", h.Reminders)
+	r.With(req("leads.write")).Post("/crm/reminders/{id}/done", h.CompleteReminder)
+
+	// sales reports (reports.all = everybody, otherwise only your own numbers)
+	r.With(req("reports.view")).Get("/crm/reports/agents", h.AgentReport)
+	r.With(req("reports.view")).Get("/crm/reports/sources", h.SourceReport)
+	r.With(req("reports.view")).Get("/crm/reports/call-attempts", h.CallAttemptsReport)
 
 	// onboarding
 	r.With(req("onboarding.create")).Post("/crm/onboarding", h.Onboard)

@@ -24,6 +24,8 @@ type Config struct {
 	ClientIPHeader string
 	// ClientIPSkip: how many proxy hops to skip from the right of that header (Vercel -> Render needs 1).
 	ClientIPSkip int
+	// MarketingToken: secret for POST /api/marketing/leads/capture (website / WhatsApp bot / ad forms). Min 16 chars; empty = route off.
+	MarketingToken string
 }
 
 func get(key, def string) string {
@@ -51,6 +53,7 @@ func Load() (*Config, error) {
 		RefreshTTL:     time.Duration(getInt("REFRESH_TOKEN_DAYS", 14)) * 24 * time.Hour,
 		ClientIPHeader: get("CLIENT_IP_HEADER", ""),
 		ClientIPSkip:   getInt("CLIENT_IP_SKIP", 0),
+		MarketingToken: get("MARKETING_SERVICE_TOKEN", ""),
 	}
 	// Online (Render / Vercel) the API always sits behind proxies, so the caller's address is in X-Forwarded-For.
 	// Without this the lock would see the proxy's own address and let everybody in (or nobody).
