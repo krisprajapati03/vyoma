@@ -1,58 +1,17 @@
 <script setup>
-import { ref } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuth } from '@/stores/auth'
+import LoginPage from '@shared/ui/LoginPage.vue'
 
 const auth = useAuth()
 const router = useRouter()
 const route = useRoute()
 
-const email = ref('')
-const password = ref('')
-const error = ref('')
-const busy = ref(false)
-
-async function submit() {
-  error.value = ''
-  busy.value = true
-  try {
-    await auth.login(email.value.trim(), password.value)
-    router.replace(route.query.next || '/')
-  } catch (e) {
-    error.value = e.message
-  } finally {
-    busy.value = false
-  }
-}
+const tagline = 'Billing, KOT and kitchen screens for restaurants in India'
+const points = ['GST bills with split payments', 'Table orders sent live to the kitchen', 'Works on phone, tablet and PC']
 </script>
 
 <template>
-  <div class="wrap">
-    <form class="card box" @submit.prevent="submit">
-      <div class="logo">V</div>
-      <h1>Vyoma POS sign in</h1>
-      <p class="muted">Cashier, waiter and kitchen staff</p>
-
-      <label>Email
-        <input class="input" type="email" v-model="email" autocomplete="username" required autofocus />
-      </label>
-      <label>Password
-        <input class="input" type="password" v-model="password" autocomplete="current-password" required />
-      </label>
-
-      <p v-if="error" class="error-text">{{ error }}</p>
-      <button class="btn btn-lg btn-block" :disabled="busy">{{ busy ? 'Signing in...' : 'Sign in' }}</button>
-    </form>
-  </div>
+  <LoginPage app="POS" audience="Cashier, waiter and kitchen" :tagline="tagline" :points="points" :login="auth.login"
+             @success="router.replace(route.query.next || '/')" />
 </template>
-
-<style scoped>
-.wrap { min-height: 100dvh; display: grid; place-items: center; padding: 20px; }
-.box { width: 100%; max-width: 380px; padding: 28px; display: flex; flex-direction: column; gap: 14px; }
-.logo {
-  width: 44px; height: 44px; border-radius: 10px; display: grid; place-items: center;
-  background: var(--c-primary); color: var(--c-on-primary); font-weight: 800;
-}
-h1 { font-size: 22px; }
-label { display: flex; flex-direction: column; gap: 6px; font-weight: 600; font-size: 13px; }
-</style>
