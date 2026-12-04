@@ -201,5 +201,5 @@ async function invoice() {
 </template>
 
 <style scoped>
-.quote { padding: 12px; border: 1px dashed var(--c-border-strong); border-radius: 10px; display: grid; gap: 6px; }
+.quote { padding: 12px; border: 1px dashed var(--c-border-strong); border-radius: 10px; display: grid; gap: 8px; }
 </style>

@@ -13,7 +13,11 @@ export const label = (s) => {
   return t.charAt(0).toUpperCase() + t.slice(1)
 }
 
-export const STAGES = ['new', 'demo', 'trial', 'paid', 'lost']
+export const STAGES = ['new', 'contacted', 'demo', 'demo_done', 'trial', 'trial_expired', 'paid', 'not_renewed', 'lost']
+// where a lead came from (same list as the server)
+export const SOURCES = ['manual', 'website', 'whatsapp', 'instagram', 'facebook', 'google', 'referral', 'walk_in', 'cold_call', 'event', 'other']
+export const ACTIVITY_KINDS = [['call', 'Call'], ['follow_up', 'Follow-up'], ['demo', 'Demo'], ['whatsapp', 'WhatsApp'], ['meeting', 'Meeting']]
+export const OUTCOMES = [['', 'No outcome'], ['connected', 'Connected'], ['not_picked', 'Not picked'], ['busy', 'Busy'], ['switched_off', 'Switched off'], ['wrong_number', 'Wrong number'], ['callback', 'Call back later'], ['interested', 'Interested'], ['not_interested', 'Not interested'], ['demo_booked', 'Demo booked']]
 export const ROLES = [
   { value: 'super_admin', label: 'Super admin' },
   { value: 'sales', label: 'Sales' },

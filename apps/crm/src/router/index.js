@@ -10,6 +10,7 @@ const routes = [
     children: [
       { path: '', name: 'home', component: () => import('@/views/DashboardView.vue'), meta: { perm: 'dashboard.view' } },
       { path: 'leads', component: () => import('@/views/LeadsView.vue'), meta: { perm: 'leads.view' } },
+      { path: 'reports', component: () => import('@/views/ReportsView.vue'), meta: { perm: 'reports.view' } },
       { path: 'onboarding', component: () => import('@/views/OnboardingView.vue'), meta: { perm: 'onboarding.create', back: '/leads' } },
       { path: 'brands', component: () => import('@/views/BrandsView.vue'), meta: { perm: 'brands.view' } },
       { path: 'brands/:id', component: () => import('@/views/BrandDetailView.vue'), meta: { perm: 'brands.view', back: '/brands' } },

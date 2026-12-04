@@ -1,0 +1,31 @@
+/* CRM-only refinements on top of shared/styles/base.css (the POS and Admin apps keep the base look).
+   NO color codes here: colors come from var(--c-*) in shared/theme/palette.js. */
+
+body { font-variant-numeric: tabular-nums; }
+
+/* type: sizes by role, two weights (400 / 500) and 600 for headings and key figures only */
+h1 { font-size: 20px; line-height: 28px; font-weight: 600; }
+h2, h3 { font-weight: 600; }
+b, strong, .bold { font-weight: 600; }
+.btn { font-weight: 500; }
+.field > .label, .label { font-weight: 500; }
+.list-row .title { font-weight: 500; }
+.list-head { font-weight: 600; }
+
+/* page edges 32 on desktop, 16 on phones */
+.page { padding: 24px 32px; gap: 16px; max-width: 1280px; }
+.page-head { min-height: 40px; }
+
+/* counts and statuses are quiet text, not loud pills */
+.badge { padding: 0 8px; line-height: 20px; font-size: 12px; font-weight: 500; }
+
+/* keyboard focus is always visible and stays inside the palette */
+:focus-visible { outline: 2px solid var(--c-primary); outline-offset: 2px; }
+.input:focus-visible { outline: none; }
+
+/* list rows react quickly, nothing else moves */
+.list-row { transition: background-color .12s ease-out; }
+
+@media (max-width: 640px) {
+  .page { padding: 16px; }
+}

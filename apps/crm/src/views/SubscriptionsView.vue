@@ -45,9 +45,9 @@ onMounted(load)
     </div>
 
     <div class="card">
-      <p v-if="loading && !rows.length" class="empty">Loading...</p>
+      <p v-if="loading && !rows.length" class="empty">Loading</p>
       <div v-else-if="error" class="empty stack"><span class="error-text">{{ error }}</span><div><button class="btn btn-outline" @click="load">Try again</button></div></div>
-      <p v-else-if="!rows.length" class="empty">Nothing matches these filters.</p>
+      <p v-else-if="!rows.length" class="empty">Nothing matches these filters</p>
       <div v-else class="list">
         <div v-for="r in rows" :key="r.brand_id" class="list-row col">
           <div class="top">
@@ -72,7 +72,7 @@ onMounted(load)
 </template>
 
 <style scoped>
-.filters { display: grid; grid-template-columns: 1fr 190px 190px; gap: 10px; }
+.filters { display: grid; grid-template-columns: 1fr 190px 190px; gap: 12px; }
 .col { flex-direction: column; align-items: stretch; gap: 8px; }
 .top { display: flex; gap: 12px; align-items: flex-start; }
 .name { text-decoration: none; display: block; }

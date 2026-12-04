@@ -15,6 +15,7 @@ import { getPrintSettings, printBill } from '@shared/print/agent'
 import Modal from '@shared/ui/Modal.vue'
 import UpiQr from '@shared/ui/UpiQr.vue'
 import BillPreview80mm from '@shared/ui/BillPreview80mm.vue'
+import Icon from '@/components/Icon.vue'
 
 const props = defineProps({ orderId: { type: String, required: true } })
 // settled: money taken (refresh the floor now). paid: the cashier closed the receipt (leave the screen).
@@ -145,7 +146,7 @@ async function pay() {
   <BillPreview80mm v-if="receipt" :detail="receipt" @close="emit('paid')" />
 
   <Modal v-else title="Bill and payment" wide @close="emit('close')">
-    <p v-if="loading" class="empty">Preparing the bill...</p>
+    <p v-if="loading" class="empty">Preparing the bill</p>
     <p v-else-if="!detail" class="error-text">{{ error }}</p>
 
     <div v-else class="grid">
@@ -181,7 +182,7 @@ async function pay() {
               <input class="input" v-model="custName" maxlength="60" placeholder="Name (optional)" aria-label="Customer name" />
               <button class="btn btn-outline" :disabled="custBusy || phone.replace(/\D/g, '').length < 10" @click="attach">Add</button>
             </div>
-            <p class="hint">Add the customer to give loyalty points and to send the bill on WhatsApp.</p>
+            <p class="hint">Add the customer to give loyalty points and to send the bill on WhatsApp</p>
           </template>
         </div>
 
@@ -212,7 +213,7 @@ async function pay() {
         <div v-for="(p, i) in parts" :key="i" class="part">
           <select class="input m" v-model="p.method"><option value="cash">Cash</option><option value="upi">UPI</option><option value="card">Card</option><option value="other">Other</option></select>
           <input class="input" type="number" min="0" step="0.01" inputmode="decimal" v-model="p.amount" aria-label="Amount" />
-          <button v-if="parts.length > 1" class="btn btn-ghost btn-sm" aria-label="Remove" @click="removePart(i)">✕</button>
+          <button v-if="parts.length > 1" class="btn btn-ghost btn-sm" aria-label="Remove" @click="removePart(i)"><Icon name="x" /></button>
           <input v-if="p.method !== 'cash'" class="input ref" v-model="p.reference" placeholder="Reference / last 4 digits (optional)" maxlength="60" />
         </div>
 
@@ -227,9 +228,9 @@ async function pay() {
           <UpiQr :upi-id="detail.outlet.upi_id" :name="detail.outlet.name" :amount="toPaise(upiPart.amount)" :note="'Bill ' + bill.invoice_no" :size="132" />
           <div class="small muted">Customer scans and pays {{ formatINR(toPaise(upiPart.amount)) }}.<br />Confirm in your UPI app, then press Receive payment.</div>
         </div>
-        <p v-else-if="upiPart" class="hint">Add the restaurant UPI ID in Admin → Outlet &amp; GST to show a payment QR here.</p>
+        <p v-else-if="upiPart" class="hint">Add the restaurant UPI ID in Admin, Outlet &amp; GST to show a payment QR here</p>
 
-        <div class="tr" :class="{ bold: remaining !== 0 }"><span>{{ remaining === 0 ? 'Payment matches the bill' : remaining > 0 ? 'Still to collect' : 'Too much entered' }}</span><span>{{ remaining === 0 ? '✓' : formatINR(Math.abs(remaining)) }}</span></div>
+        <div class="tr" :class="{ bold: remaining !== 0 }"><span>{{ remaining === 0 ? 'Payment matches the bill' : remaining > 0 ? 'Still to collect' : 'Too much entered' }}</span><span><Icon v-if="remaining === 0" name="check" /><template v-else>{{ formatINR(Math.abs(remaining)) }}</template></span></div>
         <p v-if="error" class="error-text">{{ error.charAt(0).toUpperCase() + error.slice(1) }}</p>
       </section>
     </div>
@@ -243,14 +244,14 @@ async function pay() {
 
 <style scoped>
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
-.lines { max-height: 160px; overflow: auto; border: 1px solid var(--c-border); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
+.lines { max-height: 160px; overflow: auto; border: 1px solid var(--c-border); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; }
 .kind { width: 80px; flex: none; }
-.cust { border: 1px solid var(--c-border); border-radius: 10px; padding: 10px; }
+.cust { border: 1px solid var(--c-border); border-radius: 10px; padding: 12px; }
 .cust .row { flex-wrap: wrap; }
 .cust .input { flex: 1 1 110px; }
 .totals { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--c-border); padding-top: 8px; }
 .tr { display: flex; justify-content: space-between; gap: 12px; }
-.tr.grand { font-size: 20px; font-weight: 800; padding-top: 6px; }
+.tr.grand { font-size: 20px; font-weight: 600; padding-top: 8px; }
 .part { display: grid; grid-template-columns: 110px 1fr auto; gap: 8px; align-items: center; }
 .part .ref { grid-column: 1 / -1; }
 .warn { border: 2px solid var(--c-text); }

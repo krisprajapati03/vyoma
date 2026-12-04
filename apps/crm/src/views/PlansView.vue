@@ -7,6 +7,7 @@ import { formatINR, toPaise, toRupees } from '@shared/api/money'
 import { useToast } from '@shared/stores/toast'
 import { useAuth } from '@/stores/auth'
 import Modal from '@shared/ui/Modal.vue'
+import Icon from '@/components/Icon.vue'
 
 const auth = useAuth()
 const toast = useToast()
@@ -117,7 +118,7 @@ async function toggle(p) {
       <button v-if="canWrite" class="btn" @click="openNew">+ New plan</button>
     </div>
 
-    <p v-if="loading" class="empty">Loading...</p>
+    <p v-if="loading" class="empty">Loading</p>
     <div v-else-if="error" class="card pad stack"><span class="error-text">{{ error }}</span><div><button class="btn btn-outline" @click="load">Try again</button></div></div>
 
     <template v-else>
@@ -142,7 +143,7 @@ async function toggle(p) {
 
       <!-- plans -->
       <div class="card">
-        <p v-if="!plans.length" class="empty">No plans yet.</p>
+        <p v-if="!plans.length" class="empty">No plans yet</p>
         <div v-else class="list">
           <div v-for="p in plans" :key="p.id" class="list-row" :class="{ off: !p.is_active }">
             <div class="grow">
@@ -171,19 +172,19 @@ async function toggle(p) {
     <Modal v-if="form" :title="form.id ? 'Edit plan' : 'New plan'" wide @close="form = null">
       <form id="planform" class="form-grid" @submit.prevent="save">
         <label class="field"><span class="label">Name</span><input v-model="form.name" class="input" maxlength="60" required autofocus placeholder="for example Billing only" /></label>
-        <label class="field"><span class="label">Code</span><input v-model="form.code" class="input" maxlength="30" pattern="[a-z0-9][a-z0-9_\-]{1,29}" :disabled="!!form.id" required /><span class="hint">Lowercase, cannot change later.</span></label>
+        <label class="field"><span class="label">Code</span><input v-model="form.code" class="input" maxlength="30" pattern="[a-z0-9][a-z0-9_\-]{1,29}" :disabled="!!form.id" required /><span class="hint">Lowercase, cannot change later</span></label>
 
         <div class="field full">
           <span class="label">Modules in this plan</span>
           <div class="modbox">
-            <div class="mod on"><span class="tick">✓</span><div class="grow"><div class="bold">{{ core?.label }}</div><div class="small muted">Always included</div></div><span class="small muted">{{ formatINR(core?.price_monthly || 0) }}/mo</span></div>
+            <div class="mod on"><span class="tick"><Icon name="check" /></span><div class="grow"><div class="bold">{{ core?.label }}</div><div class="small muted">Always included</div></div><span class="small muted">{{ formatINR(core?.price_monthly || 0) }}/mo</span></div>
             <label v-for="m in switches" :key="m.key" class="mod" :class="{ on: form.mods[m.key] }">
               <input v-model="form.mods[m.key]" type="checkbox" />
               <div class="grow"><div class="bold">{{ m.label }}</div><div class="small muted">{{ m.description }}</div></div>
               <span class="small muted">{{ formatINR(m.price_monthly) }}/mo</span>
             </label>
           </div>
-          <span class="hint">A module that is not ticked is hidden from every user of that restaurant and the server refuses it.</span>
+          <span class="hint">A module that is not ticked is hidden from every user of that restaurant and the server refuses it</span>
         </div>
 
         <div class="field full">
@@ -209,13 +210,13 @@ async function toggle(p) {
 <style scoped>
 .off { opacity: .65; }
 .tags { margin-top: 4px; }
-.mp { display: grid; grid-template-columns: 1fr 140px 140px; gap: 10px; align-items: center; }
+.mp { display: grid; grid-template-columns: 1fr 140px 140px; gap: 12px; align-items: center; }
 .mp.head { padding-bottom: 2px; }
 .modbox { display: grid; gap: 8px; }
-.mod { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--c-border); border-radius: 10px; cursor: pointer; }
+.mod { display: flex; gap: 12px; align-items: center; padding: 12px; border: 1px solid var(--c-border); border-radius: 10px; cursor: pointer; }
 .mod.on { border-color: var(--c-border-strong); background: var(--c-surface-alt); }
 .mod input { width: 18px; height: 18px; accent-color: var(--c-primary); }
-.mod .tick { width: 18px; text-align: center; font-weight: 700; }
-.quote { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 10px 12px; border: 1px dashed var(--c-border-strong); border-radius: 10px; }
+.mod .tick { width: 16px; display: inline-flex; justify-content: center; }
+.quote { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 12px; border: 1px dashed var(--c-border-strong); border-radius: 10px; }
 @media (max-width: 640px) { .mp { grid-template-columns: 1fr 1fr; } .mp > :first-child { grid-column: 1 / -1; } .mp.head { display: none; } }
 </style>

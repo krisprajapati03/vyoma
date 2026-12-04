@@ -53,7 +53,7 @@ async function addComment() {
 
 <template>
   <div class="page">
-    <p v-if="loading" class="empty">Loading...</p>
+    <p v-if="loading" class="empty">Loading</p>
     <div v-else-if="error" class="card pad stack"><span class="error-text">{{ error }}</span><div><button class="btn btn-outline" @click="load">Try again</button></div></div>
 
     <template v-else-if="d">
@@ -95,7 +95,7 @@ async function addComment() {
           <div class="body">{{ c.body }}</div>
         </div>
         <form v-if="canWrite" class="stack" @submit.prevent="addComment">
-          <textarea v-model="comment" class="input" maxlength="4000" placeholder="Write a reply or an internal note..." />
+          <textarea v-model="comment" class="input" maxlength="4000" placeholder="Write a reply or an internal note" />
           <div><button class="btn" :disabled="busy || !comment.trim()">Add comment</button></div>
         </form>
       </div>
@@ -104,7 +104,7 @@ async function addComment() {
 </template>
 
 <style scoped>
-.desc { white-space: pre-wrap; padding: 10px 12px; border: 1px solid var(--c-border); border-radius: 10px; background: var(--c-surface-alt); }
-.comment { padding: 10px 12px; border: 1px solid var(--c-border); border-radius: 10px; }
+.desc { white-space: pre-wrap; padding: 12px; border: 1px solid var(--c-border); border-radius: 10px; background: var(--c-surface-alt); }
+.comment { padding: 12px; border: 1px solid var(--c-border); border-radius: 10px; }
 .comment .body { white-space: pre-wrap; }
 </style>

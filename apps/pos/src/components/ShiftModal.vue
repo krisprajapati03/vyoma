@@ -49,7 +49,7 @@ async function submit() {
         <input class="input" type="number" min="0" step="0.01" inputmode="decimal" v-model="amount" required autofocus />
       </label>
       <p v-if="diff != null" class="small" :class="{ bold: diff !== 0 }">
-        {{ diff === 0 ? 'Matches exactly.' : diff > 0 ? `Excess ${formatINR(diff)}` : `Short ${formatINR(-diff)}` }}
+        {{ diff === 0 ? 'Matches exactly' : diff > 0 ? `Excess ${formatINR(diff)}` : `Short ${formatINR(-diff)}` }}
       </p>
     </form>
 

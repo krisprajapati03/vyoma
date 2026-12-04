@@ -62,9 +62,9 @@ const pretty = (m) => JSON.stringify(m, null, 2)
     </div>
 
     <div class="card">
-      <p v-if="loading && !items.length" class="empty">Loading...</p>
+      <p v-if="loading && !items.length" class="empty">Loading</p>
       <div v-else-if="error" class="empty stack"><span class="error-text">{{ error }}</span><div><button class="btn btn-outline" @click="load">Try again</button></div></div>
-      <p v-else-if="!items.length" class="empty">No entries match.</p>
+      <p v-else-if="!items.length" class="empty">No entries match</p>
       <div v-else class="list">
         <div v-for="a in items" :key="a.id" class="list-row col" @click="open = open === a.id ? '' : a.id">
           <div class="top">
@@ -87,11 +87,11 @@ const pretty = (m) => JSON.stringify(m, null, 2)
 </template>
 
 <style scoped>
-.filters { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr 1fr; gap: 10px; align-items: end; }
+.filters { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr 1fr; gap: 12px; align-items: end; }
 .col { flex-direction: column; align-items: stretch; gap: 8px; cursor: pointer; }
 .top { display: flex; gap: 12px; align-items: center; }
 .mono { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
-.meta { margin: 0; padding: 10px 12px; border: 1px solid var(--c-border); border-radius: 10px; background: var(--c-surface-alt); font-size: 12px; white-space: pre-wrap; word-break: break-word; overflow-x: auto; }
+.meta { margin: 0; padding: 12px; border: 1px solid var(--c-border); border-radius: 10px; background: var(--c-surface-alt); font-size: 12px; white-space: pre-wrap; word-break: break-word; overflow-x: auto; }
 .pager { justify-content: space-between; padding: 12px 16px; border-top: 1px solid var(--c-border); }
 @media (max-width: 860px) { .filters { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 640px) { .filters { grid-template-columns: 1fr; } }

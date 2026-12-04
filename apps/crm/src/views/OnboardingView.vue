@@ -147,7 +147,7 @@ async function copy(text) { toast.show((await copyText(text)) ? 'Copied' : 'Coul
       </div>
     </div>
 
-    <p v-else-if="loading" class="empty">Loading...</p>
+    <p v-else-if="loading" class="empty">Loading</p>
     <div v-else-if="error && !plans.length" class="card pad error-text">{{ error }}</div>
 
     <template v-else>
@@ -214,7 +214,7 @@ async function copy(text) { toast.show((await copyText(text)) ? 'Copied' : 'Coul
           <div class="form-grid">
             <label class="field"><span class="label">Owner name</span><input v-model="f.owner_name" class="input" maxlength="80" required /></label>
             <label class="field"><span class="label">Owner phone</span><input v-model="f.owner_phone" class="input" type="tel" inputmode="tel" required /></label>
-            <label class="field full"><span class="label">Owner email (used to sign in)</span><input v-model="f.owner_email" class="input" type="email" required /><span class="hint">A random temporary password is generated.</span></label>
+            <label class="field full"><span class="label">Owner email (used to sign in)</span><input v-model="f.owner_email" class="input" type="email" required /><span class="hint">A random temporary password is generated</span></label>
           </div>
         </div>
         <div class="row"><button type="button" class="btn btn-outline" @click="step = 1">Back</button><button class="btn">Next</button></div>
@@ -246,22 +246,22 @@ async function copy(text) { toast.show((await copyText(text)) ? 'Copied' : 'Coul
             <span class="muted">Lead</span><span>{{ picked.business_name }} moves to Trial</span>
           </div>
         </div>
-        <div class="row"><button type="button" class="btn btn-outline" @click="step = 2">Back</button><button class="btn btn-lg" :disabled="busy || !f.plan_id">{{ busy ? 'Creating...' : 'Create restaurant' }}</button></div>
+        <div class="row"><button type="button" class="btn btn-outline" @click="step = 2">Back</button><button class="btn btn-lg" :disabled="busy || !f.plan_id">{{ busy ? 'Creating' : 'Create restaurant' }}</button></div>
       </form>
     </template>
   </div>
 </template>
 
 <style scoped>
-.cred { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; padding: 14px; border: 1px dashed var(--c-border-strong); border-radius: 12px; }
+.cred { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; padding: 16px; border: 1px dashed var(--c-border-strong); border-radius: 12px; }
 .sel { user-select: all; word-break: break-all; font-size: 16px; }
 .mono { font-family: ui-monospace, Consolas, monospace; letter-spacing: .5px; }
 .msg { min-height: 260px; font-family: inherit; line-height: 1.5; }
-.next { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+.next { margin: 0; padding-left: 20px; display: grid; gap: 8px; }
 .steps { display: flex; gap: 8px; flex-wrap: wrap; }
-.steps span { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--c-border); color: var(--c-text-muted); font-size: 13px; font-weight: 600; }
+.steps span { padding: 8px 12px; border-radius: 999px; border: 1px solid var(--c-border); color: var(--c-text-muted); font-size: 13px; font-weight: 600; }
 .steps .on { background: var(--c-active); color: var(--c-on-active); border-color: transparent; }
 .steps .done { color: var(--c-text); }
 .click { cursor: pointer; }
-.sum { display: grid; grid-template-columns: 100px 1fr; gap: 6px 12px; }
+.sum { display: grid; grid-template-columns: 100px 1fr; gap: 8px 12px; }
 </style>

@@ -44,7 +44,7 @@ onBeforeUnmount(() => offs.forEach((f) => f()))
     <div class="stack">
       <section class="stack">
         <h3>Orders waiting for you</h3>
-        <p v-if="!pending.length" class="muted small">No QR orders waiting.</p>
+        <p v-if="!pending.length" class="muted small">No QR orders waiting</p>
         <div v-for="t in pending" :key="t.id" class="card pad stack">
           <div class="row"><strong class="grow">{{ t.label }}</strong><span class="badge">QR order</span></div>
           <div v-for="i in t.items" :key="i.id" class="small">{{ i.qty }} × {{ i.name }}<span v-if="lineExtras(i)" class="muted"> · {{ lineExtras(i) }}</span><span v-if="i.note" class="muted"> ({{ i.note }})</span></div>
@@ -57,7 +57,7 @@ onBeforeUnmount(() => offs.forEach((f) => f()))
 
       <section class="stack">
         <h3>Guests at tables</h3>
-        <p v-if="!sessions.length" class="muted small">No guests are using the QR right now.</p>
+        <p v-if="!sessions.length" class="muted small">No guests are using the QR right now</p>
         <div v-for="s in sessions" :key="s.id" class="card pad stack">
           <div class="row wrap">
             <strong class="grow">Table {{ s.table_name }}<span v-if="s.guest_name" class="muted"> · {{ s.guest_name }}</span></strong>

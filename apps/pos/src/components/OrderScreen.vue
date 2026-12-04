@@ -20,6 +20,7 @@ import ItemOptions from '@shared/ui/ItemOptions.vue'
 import PayModal from './PayModal.vue'
 import CancelSlip80mm from '@shared/ui/CancelSlip80mm.vue'
 import BillPreview80mm from '@shared/ui/BillPreview80mm.vue'
+import Icon from '@/components/Icon.vue'
 
 const props = defineProps({ mode: { type: String, default: 'pos' } }) // 'pos' | 'waiter'
 
@@ -386,7 +387,7 @@ function slipClosed() {
 
 <template>
   <div class="oa">
-    <p v-if="loading" class="empty">Loading...</p>
+    <p v-if="loading" class="empty">Loading</p>
 
     <!-- setup not finished: nobody can take orders yet -->
     <div v-else-if="!setup?.ready_for_orders" class="wrap">
@@ -407,7 +408,7 @@ function slipClosed() {
       <div class="top">
         <div class="head">
           <h1>Select a table</h1>
-          <span class="muted">Pick where this order is for, then add items.</span>
+          <span class="muted">Pick where this order is for, then add items</span>
         </div>
         <div v-if="canBill" class="bsearch">
           <input class="input" v-model="billQ" placeholder="Bill No / table / order no" aria-label="Search a bill" />
@@ -419,7 +420,7 @@ function slipClosed() {
               <span class="bold">{{ formatINR(b.total) }}</span>
             </button>
           </div>
-          <div v-else-if="billQ.trim()" class="hits card"><span class="small muted pad">No bill found.</span></div>
+          <div v-else-if="billQ.trim()" class="hits card"><span class="small muted pad">No bill found</span></div>
         </div>
         <button class="btn" @click="newOrder = true">+ New Order</button>
       </div>
@@ -464,7 +465,7 @@ function slipClosed() {
             </div>
           </div>
         </section>
-        <p v-if="!visibleTables.length" class="muted">No tables in this area.</p>
+        <p v-if="!visibleTables.length" class="muted">No tables in this area</p>
       </template>
 
       <template v-else>
@@ -485,12 +486,12 @@ function slipClosed() {
     <div v-else class="order">
       <section class="menu">
         <div class="row bar" :class="{ searching: searchFocus }">
-          <button v-show="!searchFocus" class="btn btn-outline btn-sm" @click="back">← Back</button>
-          <input class="input" v-model="search" placeholder="Search item..." @focus="searchFocus = true" @blur="searchFocus = false" />
+          <button v-show="!searchFocus" class="btn btn-outline btn-sm" @click="back"><Icon name="back" /> Back</button>
+          <input class="input" v-model="search" placeholder="Search item" @focus="searchFocus = true" @blur="searchFocus = false" />
           <strong v-show="!searchFocus" class="where">{{ c.label }}</strong>
         </div>
 
-        <p v-if="!menu" class="empty">Loading menu...</p>
+        <p v-if="!menu" class="empty">Loading menu</p>
         <template v-else>
           <div class="chips" @pointerdown="chipDown" @pointermove="chipMove" @pointerup="chipUp" @pointerleave="chipUp" @wheel="chipWheel" @click.capture="chipClick">
             <button class="chip" :class="{ on: category === 'all' }" @click="category = 'all'">All</button>
@@ -503,7 +504,7 @@ function slipClosed() {
               <span class="price">{{ i.available ? (i.variants?.length ? 'from ' : '') + formatINR(fromPrice(i)) + (i.sold_by === 'weight' ? ' / kg' : '') : 'Sold out' }}</span>
               <span v-if="qtyOf(i.id)" class="qbadge">{{ qtyOf(i.id) }}</span>
             </button>
-            <p v-if="!items.length" class="muted">No items found.</p>
+            <p v-if="!items.length" class="muted">No items found</p>
           </div>
         </template>
       </section>
@@ -511,7 +512,7 @@ function slipClosed() {
       <button class="cartbar" @click="cartOpen = true">
         <span>{{ cart.count }} new</span>
         <span class="bold">{{ running ? formatINR(running.subtotal) + ' sent' : 'Nothing sent yet' }}</span>
-        <span>Order ▲</span>
+        <span class="oc">Order <Icon name="up" /></span>
       </button>
 
       <aside class="cart card" :class="{ open: cartOpen }">
@@ -519,7 +520,7 @@ function slipClosed() {
           <h2 class="grow">{{ c.label }}</h2>
           <button v-if="isTable && running" class="btn btn-ghost btn-sm" :disabled="!freeTables.length" @click="picker = 'move'">Move</button>
           <button v-if="isTable && running" class="btn btn-ghost btn-sm" :disabled="!otherRunning.length" @click="picker = 'merge'">Merge</button>
-          <button class="btn btn-ghost btn-sm closecart" @click="cartOpen = false">✕</button>
+          <button class="btn btn-ghost btn-sm closecart" aria-label="Close" @click="cartOpen = false"><Icon name="x" /></button>
         </div>
 
         <div class="lines">
@@ -534,14 +535,14 @@ function slipClosed() {
               </div>
               <div v-for="it in k.items" :key="it.id" class="small" :class="{ void: it.status === 'void' }">
                 {{ lineQty(it) }} {{ it.name }}<span v-if="lineExtras(it)" class="muted"> · {{ lineExtras(it) }}</span><span v-if="it.note" class="muted"> ({{ it.note }})</span>
-                <span v-if="it.status === 'void'"> — removed</span>
+                <span v-if="it.status === 'void'"> (removed)</span>
               </div>
             </div>
           </template>
 
           <!-- new, not sent yet -->
           <div v-if="!cart.isEmpty" class="newhead bold small">NEW ITEMS (not sent yet)</div>
-          <p v-if="cart.isEmpty && !running" class="muted empty">Tap an item to add it.</p>
+          <p v-if="cart.isEmpty && !running" class="muted empty">Tap an item to add it</p>
           <div v-for="(l, i) in c.lines" :key="i" class="line newline">
             <div class="info">
               <div class="ln">{{ l.name }}<span v-if="l.ratePerKg" class="muted"> · {{ weighLabel(l) }}</span></div>
@@ -549,11 +550,11 @@ function slipClosed() {
               <button class="link small muted" @click="noteOpen = noteOpen === i ? null : i">{{ l.note || '+ note' }}</button>
               <input v-if="noteOpen === i" class="input note" :value="l.note" maxlength="120" placeholder="e.g. less spicy" @input="cart.setNote(i, $event.target.value)" />
             </div>
-            <div v-if="l.ratePerKg" class="qty"><button class="btn btn-secondary q" aria-label="Remove" @click="cart.remove(i)">✕</button></div>
+            <div v-if="l.ratePerKg" class="qty"><button class="btn btn-secondary q" aria-label="Remove" @click="cart.remove(i)"><Icon name="x" /></button></div>
             <div v-else class="qty">
-              <button class="btn btn-secondary q" @click="cart.dec(i)">−</button>
+              <button class="btn btn-secondary q" aria-label="Less" @click="cart.dec(i)"><Icon name="minus" /></button>
               <span class="qn">{{ l.qty }}</span>
-              <button class="btn btn-secondary q" @click="cart.inc(i)">+</button>
+              <button class="btn btn-secondary q" aria-label="More" @click="cart.inc(i)"><Icon name="plus" /></button>
             </div>
             <div class="amt">{{ formatINR(l.price * l.qty) }}</div>
           </div>
@@ -562,7 +563,7 @@ function slipClosed() {
         <div class="totals">
           <div v-if="running" class="tr"><span>Sent so far</span><span>{{ formatINR(running.subtotal) }}</span></div>
           <div v-if="!cart.isEmpty" class="tr"><span>New items</span><span>{{ formatINR(cart.guide) }}</span></div>
-          <p class="hint">Tax and discount are added on the bill.</p>
+          <p class="hint">Tax and discount are added on the bill</p>
         </div>
 
         <div class="actions">
@@ -577,7 +578,7 @@ function slipClosed() {
           </button>
           <button v-if="canBill && !(direct && !cart.isEmpty)" class="btn btn-secondary" :disabled="!cart.isEmpty" :title="cart.isEmpty ? '' : 'Send the new items first'" @click="payOrder = running.id; showPay = true">Bill &amp; pay</button>
         </div>
-        <p v-if="canBill && running && !cart.isEmpty && !direct" class="hint">Send the new items to the kitchen before billing.</p>
+        <p v-if="canBill && running && !cart.isEmpty && !direct" class="hint">Send the new items to the kitchen before billing</p>
         <button v-if="running && canCancelAny" class="btn btn-outline" @click="askCancel('order', null, { id: running.id, label: c.label })">Cancel whole order</button>
       </aside>
     </div>
@@ -636,7 +637,7 @@ function slipClosed() {
           <button class="btn btn-outline" @click="startNew('delivery')">Delivery</button>
         </div>
         <p class="small bold">Or a free table</p>
-        <p v-if="!freeNow.length" class="muted">No free table right now.</p>
+        <p v-if="!freeNow.length" class="muted">No free table right now</p>
         <div class="pick"><button v-for="t in freeNow" :key="t.id" class="btn btn-outline" @click="startNew('table', t)">{{ t.name }}</button></div>
       </div>
     </Modal>
@@ -675,11 +676,11 @@ function slipClosed() {
     </Modal>
 
     <Modal v-if="picker === 'move'" title="Move to which table?" @close="picker = null">
-      <p v-if="!freeTables.length" class="muted">No free table available.</p>
+      <p v-if="!freeTables.length" class="muted">No free table available</p>
       <div class="pick"><button v-for="t in freeTables" :key="t.id" class="btn btn-outline" @click="doMove(t)">{{ t.name }}</button></div>
     </Modal>
     <Modal v-if="picker === 'merge'" title="Merge with which table?" @close="picker = null">
-      <p class="hint">All items of the chosen table are added to this one, and that table becomes free.</p>
+      <p class="hint">All items of the chosen table are added to this one, and that table becomes free</p>
       <div class="pick"><button v-for="a in otherRunning" :key="a.order_id" class="btn btn-outline" @click="doMerge(a)">{{ a.label }} · {{ formatINR(a.amount) }}</button></div>
     </Modal>
   </div>
@@ -687,23 +688,25 @@ function slipClosed() {
 
 <style scoped>
 .oa { height: 100%; }
-.wrap { padding: 16px; max-width: 1000px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.wrap { padding: 16px; max-width: 1000px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
 .head { display: flex; flex-direction: column; gap: 2px; }
 .blocked { max-width: 460px; margin: 24px auto; }
-.need { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
-.need li::before { content: '○  '; }
-.need li.done::before { content: '●  '; }
+.need { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.need li::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border: 1px solid currentColor; border-radius: 50%; }
+.need li.done::before { background: currentColor; }
+.oc { display: inline-flex; align-items: center; gap: 4px; }
+.qty .q { display: inline-flex; align-items: center; justify-content: center; }
 .need li.done { color: var(--c-text-muted); }
 
-.seg { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--c-secondary); border-radius: 10px; padding: 3px; gap: 3px; }
-.seg button { border: 0; background: transparent; padding: 10px; border-radius: 8px; font-weight: 600; cursor: pointer; min-height: 40px; color: var(--c-on-secondary); }
+.seg { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--c-secondary); border-radius: 10px; padding: 4px; gap: 4px; }
+.seg button { border: 0; background: transparent; padding: 12px; border-radius: 8px; font-weight: 600; cursor: pointer; min-height: 40px; color: var(--c-on-secondary); }
 .seg button.on { background: var(--c-active); color: var(--c-on-active); }
-.chips { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; flex-shrink: 0; cursor: grab; user-select: none; }
+.chips { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 8px; flex-shrink: 0; cursor: grab; user-select: none; }
 @media (hover: none), (max-width: 600px) {
   .chips { scrollbar-width: none; padding-bottom: 2px; }
   .chips::-webkit-scrollbar { display: none; }
 }
-.chip { padding: 7px 16px; border-radius: 999px; white-space: nowrap; cursor: pointer; font-weight: 600; min-height: 38px; background: var(--c-surface); border: 1px solid var(--c-border-strong); }
+.chip { padding: 8px 16px; border-radius: 999px; white-space: nowrap; cursor: pointer; font-weight: 600; min-height: 40px; background: var(--c-surface); border: 1px solid var(--c-border-strong); }
 .chip:hover { background: var(--c-hover); }
 .chip.on { background: var(--c-active); color: var(--c-on-active); border-color: var(--c-active); }
 
@@ -712,15 +715,15 @@ function slipClosed() {
 .top .head { flex: 1 1 220px; }
 .bsearch { position: relative; flex: 0 1 260px; }
 .hits { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 30; display: flex; flex-direction: column; max-height: 300px; overflow: auto; min-width: 280px; }
-.hit { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 0; background: transparent; cursor: pointer; text-align: left; border-bottom: 1px solid var(--c-border); }
+.hit { display: flex; align-items: center; gap: 8px; padding: 12px 12px; border: 0; background: transparent; cursor: pointer; text-align: left; border-bottom: 1px solid var(--c-border); }
 .hit:hover { background: var(--c-hover); }
-.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--c-text-muted); }
-.lg { display: inline-flex; align-items: center; gap: 6px; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: 12px; color: var(--c-text-muted); }
+.lg { display: inline-flex; align-items: center; gap: 8px; }
 .lgdot { width: 12px; height: 12px; border-radius: 3px; border: 1px solid var(--c-border-strong); }
 .sect { display: flex; flex-direction: column; gap: 8px; }
-.sname { margin: 6px 0 0; font-size: 15px; font-weight: 800; letter-spacing: .3px; }
-.tgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 26px 10px; padding-bottom: 12px; }
-.tbtn { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 10px 18px; cursor: pointer; text-align: left; min-height: 92px; border-radius: 10px; border: 1px solid var(--c-border-strong); color: var(--c-text); }
+.sname { margin: 8px 0 0; font-size: 15px; font-weight: 600; }
+.tgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 28px 12px; padding-bottom: 12px; }
+.tbtn { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px 12px 20px; cursor: pointer; text-align: left; min-height: 92px; border-radius: 10px; border: 1px solid var(--c-border-strong); color: var(--c-text); }
 .tbtn:hover { border-color: var(--c-primary); }
 .st-blank, .st-blocked { background: var(--c-table-blank); border-style: dashed; }
 .st-blocked { opacity: .55; }
@@ -734,42 +737,42 @@ function slipClosed() {
 .lgdot.st-attention { background: var(--c-table-attention); }
 .lgdot.st-printed { background: var(--c-table-printed); }
 .tbtn .muted { color: inherit; opacity: .7; }
-.quick { position: absolute; left: 50%; bottom: -14px; transform: translateX(-50%); display: flex; gap: 8px; z-index: 2; }
-.qbtn { display: grid; place-items: center; width: 30px; height: 28px; border-radius: 8px; cursor: pointer; border: 1px solid var(--c-border-strong); background: var(--c-surface); color: var(--c-text); padding: 0; box-shadow: 0 1px 4px var(--c-shadow); }
+.quick { position: absolute; left: 50%; bottom: -16px; transform: translateX(-50%); display: flex; gap: 8px; z-index: 2; }
+.qbtn { display: grid; place-items: center; width: 32px; height: 28px; border-radius: 8px; cursor: pointer; border: 1px solid var(--c-border-strong); background: var(--c-surface); color: var(--c-text); padding: 0; box-shadow: 0 1px 4px var(--c-shadow); }
 .qbtn:hover { background: var(--c-hover); }
-.cashbar { padding: 10px 14px; border-bottom: 1px solid var(--c-border); display: flex; flex-direction: column; gap: 6px; background: var(--c-surface-alt); }
-.cashin { max-width: 150px; }
-.tname { font-size: 17px; font-weight: 800; }
-.flag { margin-top: auto; padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 800; background: var(--c-active); color: var(--c-on-active); border: 1px solid var(--c-surface); }
-.pending { position: absolute; top: 8px; right: 10px; font-size: 11px; font-weight: 700; }
-.row-card { display: flex; align-items: center; gap: 12px; padding: 14px; cursor: pointer; text-align: left; width: 100%; }
+.cashbar { padding: 12px 16px; border-bottom: 1px solid var(--c-border); display: flex; flex-direction: column; gap: 8px; background: var(--c-surface-alt); }
+.cashin { max-width: 152px; }
+.tname { font-size: 17px; font-weight: 600; }
+.flag { margin-top: auto; padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 600; background: var(--c-active); color: var(--c-on-active); border: 1px solid var(--c-surface); }
+.pending { position: absolute; top: 8px; right: 12px; font-size: 11px; font-weight: 600; }
+.row-card { display: flex; align-items: center; gap: 12px; padding: 16px; cursor: pointer; text-align: left; width: 100%; }
 .row-card:hover { border-color: var(--c-primary); }
 
 /* ---- step 2 ---- */
-.order { display: grid; grid-template-columns: 1fr 390px; gap: 14px; padding: 14px; height: 100%; }
-.menu { display: flex; flex-direction: column; gap: 10px; min-height: 0; min-width: 0; }
-.bar { gap: 10px; }
+.order { display: grid; grid-template-columns: 1fr 390px; gap: 16px; padding: 16px; height: 100%; }
+.menu { display: flex; flex-direction: column; gap: 12px; min-height: 0; min-width: 0; }
+.bar { gap: 12px; }
 .bar .input { flex: 1; min-width: 0; }
 .where { white-space: nowrap; }
-.igrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; overflow: auto; align-content: start; grid-auto-rows: max-content; padding-bottom: 80px; }
-.item { position: relative; text-align: left; padding: 12px; cursor: pointer; display: flex; flex-direction: column; gap: 6px; min-height: 92px; height: auto; box-sizing: border-box; }
+.igrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; overflow: auto; align-content: start; grid-auto-rows: max-content; padding-bottom: 80px; }
+.item { position: relative; text-align: left; padding: 12px; cursor: pointer; display: flex; flex-direction: column; gap: 8px; min-height: 92px; height: auto; box-sizing: border-box; }
 .item:hover:not(:disabled) { border-color: var(--c-primary); }
 .item:active:not(:disabled) { background: var(--c-hover); }
 .item:disabled { opacity: .5; cursor: not-allowed; }
-.name { font-weight: 600; padding-right: 18px; overflow-wrap: anywhere; line-height: 1.35; }
+.name { font-weight: 600; padding-right: 20px; overflow-wrap: anywhere; line-height: 1.35; }
 .price { margin-top: auto; padding-top: 2px; color: var(--c-text-muted); font-weight: 600; flex-shrink: 0; }
-.qbadge { position: absolute; bottom: 10px; right: 10px; min-width: 26px; height: 26px; padding: 0 7px; border-radius: 99px; display: grid; place-items: center; font-weight: 800; background: var(--c-active); color: var(--c-on-active); }
-.dot { position: absolute; top: 10px; right: 10px; width: 12px; height: 12px; border: 2px solid var(--c-text); }
+.qbadge { position: absolute; bottom: 12px; right: 12px; min-width: 28px; height: 28px; padding: 0 8px; border-radius: 99px; display: grid; place-items: center; font-weight: 600; background: var(--c-active); color: var(--c-on-active); }
+.dot { position: absolute; top: 12px; right: 12px; width: 12px; height: 12px; border: 2px solid var(--c-text); }
 .dot.veg { border-radius: 2px; }
 .dot.non_veg { border-radius: 50%; background: var(--c-text); }
 .dot.egg { border-radius: 2px; background: var(--c-text-muted); }
 .dot.none { display: none; }
 
-.cart { display: flex; flex-direction: column; gap: 10px; padding: 12px; min-height: 0; }
+.cart { display: flex; flex-direction: column; gap: 12px; padding: 12px; min-height: 0; }
 .closecart { display: none; }
 .lines { flex: 1; overflow: auto; display: flex; flex-direction: column; min-height: 80px; gap: 8px; }
 .lines .empty { margin: auto; }
-.kot { border: 1px solid var(--c-border); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; background: var(--c-surface-alt); }
+.kot { border: 1px solid var(--c-border); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; background: var(--c-surface-alt); }
 /* KOT status colors come from the palette table tokens: sent/cooking = yellow, ready = orange, served = blue */
 .kot { border-left: 4px solid var(--c-border-strong); }
 .kot.st-new, .kot.st-preparing { background: var(--c-table-kot); }
@@ -777,15 +780,15 @@ function slipClosed() {
 .kot.st-served { background: var(--c-table-running); }
 .kot.st-pending_approval { background: var(--c-table-attention); }
 .void { text-decoration: line-through; color: var(--c-text-faint); }
-.newhead { margin-top: 4px; letter-spacing: .5px; padding: 6px 10px; border-radius: 8px; background: var(--c-table-running); }
-.line.newline { padding: 6px 10px; border: 1px dashed var(--c-border-strong); border-radius: 10px; background: var(--c-table-blank); }
-.line { display: grid; grid-template-columns: 1fr auto 82px; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--c-border); }
+.newhead { margin-top: 4px; padding: 8px 12px; border-radius: 8px; background: var(--c-table-running); }
+.line.newline { padding: 8px 12px; border: 1px dashed var(--c-border-strong); border-radius: 10px; background: var(--c-table-blank); }
+.line { display: grid; grid-template-columns: 1fr auto 82px; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--c-border); }
 .ln { font-weight: 600; }
 .link { border: 0; background: transparent; cursor: pointer; padding: 0; text-align: left; }
-.note { margin-top: 4px; min-height: 34px; padding: 4px 8px; }
+.note { margin-top: 4px; min-height: 36px; padding: 4px 8px; }
 .qty { display: flex; align-items: center; gap: 8px; }
 .qty .q { min-height: 36px; min-width: 36px; padding: 0; font-size: 18px; }
-.qn { min-width: 20px; text-align: center; font-weight: 700; }
+.qn { min-width: 20px; text-align: center; font-weight: 600; }
 .amt { text-align: right; font-weight: 600; }
 .totals { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--c-border); padding-top: 8px; }
 .tr { display: flex; justify-content: space-between; }
@@ -799,10 +802,10 @@ function slipClosed() {
 
 /* ---- phone / small tablet: the order becomes a bottom sheet ---- */
 @media (max-width: 900px) {
-  .order { grid-template-columns: 1fr; padding: 10px; }
+  .order { grid-template-columns: 1fr; padding: 12px; }
   .cartbar {
     display: flex; justify-content: space-between; align-items: center; gap: 8px; position: fixed; z-index: 40;
-    left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); min-height: 52px; padding: 0 16px;
+    left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); min-height: 52px; padding: 0 16px;
     border-radius: 14px; border: 0; cursor: pointer; font-weight: 600;
     background: var(--c-primary); color: var(--c-on-primary); box-shadow: 0 6px 24px var(--c-shadow);
   }
@@ -816,24 +819,24 @@ function slipClosed() {
 }
 @media (max-width: 600px) {
   .top { flex-wrap: wrap; gap: 8px; align-items: center; }
-  .wrap { padding: 10px; gap: 8px; }
-  .top { gap: 6px; }
+  .wrap { padding: 12px; gap: 8px; }
+  .top { gap: 8px; }
   .top .head { flex: 1 1 100%; flex-direction: row; align-items: baseline; }
   .top .head h1 { font-size: 17px; margin: 0; }
   .top .head .muted { display: none; }
-  .seg button { min-height: 34px; padding: 6px; font-size: 14px; }
-  .chip { min-height: 32px; padding: 4px 14px; font-size: 14px; }
+  .seg button { min-height: 36px; padding: 8px; font-size: 14px; }
+  .chip { min-height: 32px; padding: 4px 16px; font-size: 14px; }
   .legend { gap: 4px 12px; font-size: 11px; }
   .bsearch { flex: 1 1 0; min-width: 0; }
-  .top > .btn { flex: 0 0 auto; white-space: nowrap; min-height: 34px; padding: 4px 12px; font-size: 13px; }
-  .bsearch .input { min-height: 34px; padding: 4px 10px; font-size: 13px; }
+  .top > .btn { flex: 0 0 auto; white-space: nowrap; min-height: 36px; padding: 4px 12px; font-size: 13px; }
+  .bsearch .input { min-height: 36px; padding: 4px 12px; font-size: 13px; }
 }
 @media (max-width: 480px) {
   .tgrid { grid-template-columns: repeat(2, 1fr); }
   .igrid { grid-template-columns: repeat(2, 1fr); }
   .bar { flex-wrap: nowrap; gap: 8px; }
   .bar > * { flex-shrink: 0; white-space: nowrap; }
-  .bar .input { flex: 1 1 0; min-width: 0; flex-shrink: 1; min-height: 34px; padding: 4px 10px; font-size: 13px; }
+  .bar .input { flex: 1 1 0; min-width: 0; flex-shrink: 1; min-height: 36px; padding: 4px 12px; font-size: 13px; }
   .where { max-width: 38vw; overflow: hidden; text-overflow: ellipsis; }
 }
 </style>

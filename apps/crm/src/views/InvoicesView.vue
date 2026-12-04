@@ -82,9 +82,9 @@ async function create() {
     </div>
 
     <div class="card">
-      <p v-if="loading && !rows.length" class="empty">Loading...</p>
+      <p v-if="loading && !rows.length" class="empty">Loading</p>
       <div v-else-if="error" class="empty stack"><span class="error-text">{{ error }}</span><div><button class="btn btn-outline" @click="load">Try again</button></div></div>
-      <p v-else-if="!rows.length" class="empty">No invoices found.</p>
+      <p v-else-if="!rows.length" class="empty">No invoices found</p>
       <div v-else class="list">
         <router-link v-for="r in rows" :key="r.id" :to="'/invoices/' + r.id" class="list-row rowlink">
           <div class="grow">
@@ -118,7 +118,7 @@ async function create() {
 </template>
 
 <style scoped>
-.filters { display: grid; grid-template-columns: 1fr 200px; gap: 10px; }
+.filters { display: grid; grid-template-columns: 1fr 200px; gap: 12px; }
 .rowlink { text-decoration: none; }
 @media (max-width: 640px) { .filters { grid-template-columns: 1fr; } }
 </style>

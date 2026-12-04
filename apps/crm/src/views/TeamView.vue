@@ -62,7 +62,7 @@ async function copy(t) { toast.show((await copyText(t)) ? 'Copied' : 'Could not 
     </div>
 
     <div class="card">
-      <p v-if="loading" class="empty">Loading...</p>
+      <p v-if="loading" class="empty">Loading</p>
       <div v-else-if="error" class="empty stack"><span class="error-text">{{ error }}</span><div><button class="btn btn-outline" @click="load">Try again</button></div></div>
       <div v-else class="list">
         <div v-for="u in users" :key="u.id" class="list-row" :class="{ off: !u.is_active }">
@@ -89,8 +89,8 @@ async function copy(t) { toast.show((await copyText(t)) ? 'Copied' : 'Could not 
           <span class="hint">Sales: leads and onboarding. Support: tickets, resets, trial extension. Finance: subscriptions, invoices, payments. Super admin: everything.</span>
         </label>
         <label v-if="form.id && !form.self" class="check"><input v-model="form.is_active" type="checkbox" /><span>Account is active</span></label>
-        <p v-if="form.self" class="hint">You cannot change your own role or disable yourself.</p>
-        <p v-if="!form.id" class="hint">A random temporary password is generated and shown once.</p>
+        <p v-if="form.self" class="hint">You cannot change your own role or disable yourself</p>
+        <p v-if="!form.id" class="hint">A random temporary password is generated and shown once</p>
       </form>
       <template #footer><button class="btn btn-outline" @click="form = null">Cancel</button><button class="btn" form="teamform" :disabled="busy">Save</button></template>
     </Modal>
@@ -112,7 +112,7 @@ async function copy(t) { toast.show((await copyText(t)) ? 'Copied' : 'Could not 
 
 <style scoped>
 .off { opacity: .6; }
-.cred { display: grid; gap: 12px; padding: 14px; border: 1px dashed var(--c-border-strong); border-radius: 12px; }
+.cred { display: grid; gap: 12px; padding: 16px; border: 1px dashed var(--c-border-strong); border-radius: 12px; }
 .sel { user-select: all; word-break: break-all; font-size: 17px; }
 .mono { font-family: ui-monospace, Consolas, monospace; letter-spacing: 1px; }
 </style>

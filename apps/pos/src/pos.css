@@ -1,0 +1,17 @@
+/* POS-only refinements on top of shared/styles/base.css (Admin, CRM and QR keep their own look).
+   NO color codes here: colors come from var(--c-*) in shared/theme/palette.js.
+   Tap targets stay at least 40px tall on purpose: this app is used with wet hands on phones. */
+
+body { font-variant-numeric: tabular-nums; }
+
+/* type: two weights (400 / 500), 600 for headings and key figures only */
+h1 { font-weight: 600; }
+h2, h3 { font-weight: 600; }
+b, strong, .bold { font-weight: 600; }
+.btn { font-weight: 500; }
+.field > .label, .label { font-weight: 500; }
+.badge { padding: 0 8px; line-height: 20px; font-size: 12px; font-weight: 500; }
+
+/* keyboard focus is always visible */
+:focus-visible { outline: 2px solid var(--c-primary); outline-offset: 2px; }
+.input:focus-visible { outline: none; }

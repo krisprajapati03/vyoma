@@ -7,6 +7,7 @@ import { api } from '@shared/api/client'
 import { useToast } from '@shared/stores/toast'
 import { roleLabel } from '@/lib/format'
 import Modal from '@shared/ui/Modal.vue'
+import Icon from '@/components/Icon.vue'
 
 const auth = useAuth()
 const route = useRoute()
@@ -19,6 +20,7 @@ const nav = [
   { to: '/', label: 'Dashboard', perm: 'dashboard.view', exact: true },
   { to: '/leads', label: 'Leads', perm: 'leads.view', group: 'Sales' },
   { to: '/onboarding', label: 'Onboard restaurant', perm: 'onboarding.create', group: 'Sales' },
+  { to: '/reports', label: 'Sales reports', perm: 'reports.view', group: 'Sales' },
   { to: '/brands', label: 'Restaurants', perm: 'brands.view', group: 'Customers' },
   { to: '/subscriptions', label: 'Subscriptions', perm: 'subscriptions.view', group: 'Customers' },
   { to: '/tickets', label: 'Support tickets', perm: 'tickets.view', group: 'Customers' },
@@ -58,13 +60,13 @@ async function changePassword() {
 <template>
   <div class="shell">
     <header class="top">
-      <button class="btn btn-ghost burger" aria-label="Menu" @click="open = !open">☰</button>
-      <strong class="brand">Vyoma CRM</strong>
+      <button class="btn btn-ghost burger" aria-label="Menu" @click="open = !open"><Icon name="menu" :size="18" /></button>
+      <span class="brand">Vyoma CRM</span>
       <span class="spacer" />
-      <span class="muted hide-sm"><b>{{ auth.me?.name }}</b> · {{ roleLabel(auth.role) }}</span>
-      <button class="btn btn-ghost btn-sm" title="Light / dark" @click="toggleTheme">◐</button>
-      <button class="btn btn-outline btn-sm" @click="pw = { current: '', next: '' }">Password</button>
-      <button class="btn btn-secondary btn-sm" @click="logout">Sign out</button>
+      <span class="muted small hide-sm who">{{ auth.me?.name }}, {{ roleLabel(auth.role) }}</span>
+      <button class="btn btn-ghost btn-sm icon-btn" title="Light or dark" aria-label="Light or dark" @click="toggleTheme"><Icon name="contrast" /></button>
+      <button class="btn btn-ghost btn-sm" @click="pw = { current: '', next: '' }">Password</button>
+      <button class="btn btn-outline btn-sm" @click="logout">Sign out</button>
     </header>
 
     <div class="body">
@@ -76,7 +78,7 @@ async function changePassword() {
         </template>
       </aside>
       <main class="main">
-        <div v-if="backTo" class="backbar noprint"><button class="btn btn-outline btn-sm" @click="goBack">← Back</button></div>
+        <div v-if="backTo" class="backbar noprint"><button class="btn btn-outline btn-sm" @click="goBack"><Icon name="back" /> Back</button></div>
         <router-view :key="route.fullPath" />
       </main>
     </div>
@@ -84,7 +86,7 @@ async function changePassword() {
     <Modal v-if="pw" title="Change my password" @close="pw = null">
       <form id="pwform" class="stack" @submit.prevent="changePassword">
         <label class="field"><span class="label">Current password</span><input v-model="pw.current" class="input" type="password" autocomplete="current-password" required /></label>
-        <label class="field"><span class="label">New password</span><input v-model="pw.next" class="input" type="password" autocomplete="new-password" minlength="8" required /><span class="hint">At least 8 characters.</span></label>
+        <label class="field"><span class="label">New password</span><input v-model="pw.next" class="input" type="password" autocomplete="new-password" minlength="8" required /><span class="hint">At least 8 characters</span></label>
       </form>
       <template #footer>
         <button class="btn btn-outline" @click="pw = null">Cancel</button>
@@ -97,30 +99,38 @@ async function changePassword() {
 <style scoped>
 .shell { height: 100dvh; display: flex; flex-direction: column; }
 .top {
-  display: flex; align-items: center; gap: 8px; padding: 8px 14px; min-height: 52px;
+  display: flex; align-items: center; gap: 8px; padding: 0 16px; min-height: 56px;
   background: var(--c-surface); border-bottom: 1px solid var(--c-border); z-index: 20;
 }
-.brand { font-size: 16px; }
-.burger { display: none; font-size: 20px; padding: 4px 10px; }
+.brand { font-size: 15px; font-weight: 600; padding-right: 8px; }
+.who { padding-right: 4px; }
+.icon-btn { padding: 4px 8px; }
+.burger { display: none; padding: 4px 8px; }
 .body { flex: 1; min-height: 0; display: flex; position: relative; }
 .side {
-  width: 230px; flex-shrink: 0; padding: 12px; display: flex; flex-direction: column; gap: 4px;
+  width: 240px; flex-shrink: 0; padding: 16px 12px; display: flex; flex-direction: column; gap: 2px;
   background: var(--c-surface); border-right: 1px solid var(--c-border); overflow: auto;
 }
-.grp { margin: 10px 12px 2px; font-size: 11px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; color: var(--c-text-faint); }
-.nav { padding: 10px 12px; border-radius: 10px; text-decoration: none; font-weight: 600; color: var(--c-text-muted); }
+.grp { margin: 24px 12px 4px; font-size: 12px; font-weight: 500; color: var(--c-text-faint); }
+.grp:first-child, .nav:first-child + .grp { margin-top: 24px; }
+.nav {
+  display: flex; align-items: center; min-height: 36px; padding: 0 12px; border-radius: 8px;
+  text-decoration: none; font-weight: 500; color: var(--c-text-muted);
+  transition: background-color .12s ease-out, color .12s ease-out;
+}
 .nav:hover { background: var(--c-hover); color: var(--c-text); }
-.nav.on { background: var(--c-active); color: var(--c-on-active); }
+.nav.on { background: var(--c-hover); color: var(--c-text); box-shadow: inset 0 0 0 1px var(--c-border-strong); }
 .main { flex: 1; min-width: 0; overflow: auto; padding-bottom: env(safe-area-inset-bottom); }
 .scrim { display: none; }
-.backbar { padding: 12px 16px 0; }
+.backbar { padding: 16px 32px 0; max-width: 1280px; margin: 0 auto; }
 @media print { .backbar { display: none !important; } }
 
 @media (max-width: 860px) {
   .burger { display: inline-flex; }
+  .backbar { padding: 16px 16px 0; }
   .side {
     position: absolute; z-index: 30; top: 0; bottom: 0; left: 0; width: min(280px, 82vw);
-    transform: translateX(-100%); transition: transform .2s; box-shadow: 4px 0 24px var(--c-shadow);
+    transform: translateX(-100%); transition: transform .2s ease-out; box-shadow: 4px 0 24px var(--c-shadow);
   }
   .side.open { transform: none; }
   .scrim { display: block; position: absolute; inset: 0; z-index: 25; background: var(--c-overlay); }

@@ -48,9 +48,9 @@ onMounted(load)
     </div>
 
     <div class="card">
-      <p v-if="loading && !brands.length" class="empty">Loading...</p>
+      <p v-if="loading && !brands.length" class="empty">Loading</p>
       <div v-else-if="error" class="empty stack"><span class="error-text">{{ error }}</span><div><button class="btn btn-outline" @click="load">Try again</button></div></div>
-      <p v-else-if="!brands.length" class="empty">No restaurants found.</p>
+      <p v-else-if="!brands.length" class="empty">No restaurants found</p>
       <div v-else class="list">
         <router-link v-for="b in brands" :key="b.id" :to="'/brands/' + b.id" class="list-row rowlink">
           <div class="grow">
@@ -70,7 +70,7 @@ onMounted(load)
 </template>
 
 <style scoped>
-.filters { display: grid; grid-template-columns: 1fr 190px 190px; gap: 10px; }
+.filters { display: grid; grid-template-columns: 1fr 190px 190px; gap: 12px; }
 .rowlink { text-decoration: none; }
 @media (max-width: 640px) { .filters { grid-template-columns: 1fr; } }
 </style>

@@ -71,11 +71,11 @@ onBeforeUnmount(() => { offs.forEach((f) => f()); clearInterval(timer); clearInt
       <button v-for="c in columns" :key="c.key" :class="{ on: col === c.key }" @click="col = c.key">{{ c.title }} <span class="badge">{{ count[c.key] }}</span></button>
     </div>
 
-    <p v-if="loading" class="empty">Loading...</p>
+    <p v-if="loading" class="empty">Loading</p>
     <div v-else class="cols">
       <section v-for="c in columns" :key="c.key" class="col" :class="{ show: col === c.key }">
         <h2 class="ch">{{ c.title }} <span class="badge">{{ count[c.key] }}</span></h2>
-        <p v-if="!by(c.key).length" class="muted empty">Nothing here.</p>
+        <p v-if="!by(c.key).length" class="muted empty">Nothing here</p>
         <article v-for="t in by(c.key)" :key="t.id" class="card tk" :class="{ late: late(t) }">
           <div class="row">
             <strong class="grow lbl">{{ t.label }}</strong>
@@ -88,7 +88,7 @@ onBeforeUnmount(() => { offs.forEach((f) => f()); clearInterval(timer); clearInt
               <b>{{ lineQty(i) }}</b> {{ i.name }}
               <div v-if="lineExtras(i)" class="extras">{{ lineExtras(i) }}</div>
               <div v-if="i.note" class="note">“{{ i.note }}”</div>
-              <span v-if="i.status === 'void'" class="small"> — cancelled</span>
+              <span v-if="i.status === 'void'" class="small"> (cancelled)</span>
             </li>
           </ul>
           <div class="row btns">
@@ -104,24 +104,24 @@ onBeforeUnmount(() => { offs.forEach((f) => f()); clearInterval(timer); clearInt
 </template>
 
 <style scoped>
-.kds { padding: 12px; height: 100%; display: flex; flex-direction: column; gap: 10px; }
+.kds { padding: 12px; height: 100%; display: flex; flex-direction: column; gap: 12px; }
 .tabs { display: none; }
 .cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; flex: 1; min-height: 0; }
-.col { display: flex; flex-direction: column; gap: 10px; overflow: auto; min-height: 0; padding-bottom: 20px; }
+.col { display: flex; flex-direction: column; gap: 12px; overflow: auto; min-height: 0; padding-bottom: 20px; }
 .ch { position: sticky; top: 0; background: var(--c-bg); padding: 4px 0; }
-.tk { padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+.tk { padding: 12px; display: flex; flex-direction: column; gap: 8px; }
 .tk.late { border: 3px solid var(--c-text); }
 .lbl { font-size: 18px; }
 .mins { white-space: nowrap; }
-.items { margin: 4px 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 16px; }
+.items { margin: 4px 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; font-size: 16px; }
 .extras { font-size: 14px; color: var(--c-text-muted); }
 .note { font-size: 13px; color: var(--c-text-muted); font-style: italic; }
 .void { text-decoration: line-through; color: var(--c-text-faint); }
-.btns .btn { min-height: 46px; font-size: 15px; }
+.btns .btn { min-height: 48px; font-size: 15px; }
 
 @media (max-width: 800px) {
-  .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; background: var(--c-secondary); padding: 3px; border-radius: 10px; }
-  .tabs button { border: 0; background: transparent; padding: 10px 4px; border-radius: 8px; font-weight: 600; cursor: pointer; min-height: 44px; color: var(--c-on-secondary); }
+  .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; background: var(--c-secondary); padding: 4px; border-radius: 10px; }
+  .tabs button { border: 0; background: transparent; padding: 12px 4px; border-radius: 8px; font-weight: 600; cursor: pointer; min-height: 44px; color: var(--c-on-secondary); }
   .tabs button.on { background: var(--c-active); color: var(--c-on-active); }
   .tabs .on .badge { background: transparent; color: inherit; border-color: currentColor; }
   .cols { grid-template-columns: 1fr; }

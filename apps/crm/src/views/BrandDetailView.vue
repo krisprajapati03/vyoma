@@ -9,6 +9,7 @@ import Modal from '@shared/ui/Modal.vue'
 import ConfirmModal from '@shared/ui/ConfirmModal.vue'
 import SubActions from '@/components/SubActions.vue'
 import { label, fmtDate, fmtDateTime, daysText, STATES, copyText } from '@/lib/format'
+import Icon from '@/components/Icon.vue'
 
 const route = useRoute()
 const toast = useToast()
@@ -114,7 +115,7 @@ async function copy(t) { toast.show((await copyText(t)) ? 'Copied' : 'Could not 
 
 <template>
   <div class="page">
-    <p v-if="loading" class="empty">Loading...</p>
+    <p v-if="loading" class="empty">Loading</p>
     <div v-else-if="error" class="card pad stack"><span class="error-text">{{ error }}</span><div><button class="btn btn-outline" @click="load">Try again</button></div></div>
 
     <template v-else-if="d">
@@ -181,7 +182,7 @@ async function copy(t) { toast.show((await copyText(t)) ? 'Copied' : 'Could not 
         <div class="row wrap"><h3>Modules</h3><span class="muted small">What this plan switches on for the tenant</span></div>
         <div class="mods">
           <div v-for="m in ov.modules" :key="m.label" class="mod" :class="{ off: !m.on }">
-            <span class="tick" :class="{ ok: m.on }">{{ m.on ? '✓' : '✕' }}</span>
+            <span class="tick" :class="{ ok: m.on }"><Icon :name="m.on ? 'check' : 'x'" :size="14" /></span>
             <div class="grow">
               <div class="bold">{{ m.label }}</div>
               <div v-if="m.note" class="small faint">{{ m.note }}</div>
@@ -203,7 +204,7 @@ async function copy(t) { toast.show((await copyText(t)) ? 'Copied' : 'Could not 
                 <div class="small muted">Signs in to the {{ r.app }} · {{ r.active_users }} active login(s)</div>
               </div>
               <span class="badge">{{ r.perms.filter((p) => !p.blocked).length }} of {{ r.perms.length }} allowed</span>
-              <span class="small faint">{{ openRole === r.code ? '▲' : '▼' }}</span>
+              <span class="faint"><Icon :name="openRole === r.code ? 'up' : 'down'" /></span>
             </div>
             <div v-if="openRole === r.code" class="chips">
               <span v-for="p in r.perms" :key="p.code" class="chip" :class="{ blocked: p.blocked }" :title="p.why">{{ p.label }}</span>
@@ -227,7 +228,7 @@ async function copy(t) { toast.show((await copyText(t)) ? 'Copied' : 'Could not 
         <div class="bar"><span :style="{ width: (act.done / act.total) * 100 + '%' }" /></div>
         <div class="steps">
           <div v-for="s in act.steps" :key="s.key" class="step" :class="{ ok: s.done }">
-            <span class="tick">{{ s.done ? '✓' : '' }}</span>
+            <span class="tick"><Icon v-if="s.done" name="check" :size="14" /></span>
             <div class="grow">
               <div class="bold">{{ s.label }}</div>
               <div class="small muted">{{ s.detail }}</div>
@@ -296,7 +297,7 @@ async function copy(t) { toast.show((await copyText(t)) ? 'Copied' : 'Could not 
             </div>
             <span class="badge" :class="{ solid: s.status === 'active', off: s.status === 'expired' || s.status === 'cancelled' }">{{ label(s.status) }}</span>
           </div>
-          <p v-if="!d.subscriptions.length" class="empty">No subscriptions yet.</p>
+          <p v-if="!d.subscriptions.length" class="empty">No subscriptions yet</p>
         </div>
       </div>
     </template>
@@ -325,7 +326,7 @@ async function copy(t) { toast.show((await copyText(t)) ? 'Copied' : 'Could not 
         </label>
         <label class="field"><span class="label">Phone</span><input v-model="outletForm.phone" class="input" type="tel" /></label>
         <label class="field full"><span class="label">Address</span><input v-model="outletForm.address" class="input" maxlength="300" /></label>
-        <p v-if="!outletForm.id" class="hint full">The plan allows {{ d.max_outlets ?? 0 }} outlet(s); {{ b.outlets }} in use.</p>
+        <p v-if="!outletForm.id" class="hint full">The plan allows {{ d.max_outlets ?? 0 }} outlet(s); {{ b.outlets }} in use</p>
       </form>
       <template #footer><button class="btn btn-outline" @click="outletForm = null">Cancel</button><button class="btn" form="outletform" :disabled="busy">Save</button></template>
     </Modal>
@@ -351,8 +352,8 @@ async function copy(t) { toast.show((await copyText(t)) ? 'Copied' : 'Could not 
 
     <!-- restaurant staff logins -->
     <Modal v-if="users" title="Staff logins" wide @close="users = null">
-      <p v-if="usersLoading" class="empty">Loading...</p>
-      <p v-else-if="!users.length" class="empty">No staff accounts.</p>
+      <p v-if="usersLoading" class="empty">Loading</p>
+      <p v-else-if="!users.length" class="empty">No staff accounts</p>
       <div v-else class="list">
         <div v-for="u in users" :key="u.id" class="list-row">
           <div class="grow">
@@ -381,32 +382,32 @@ async function copy(t) { toast.show((await copyText(t)) ? 'Copied' : 'Could not 
 </template>
 
 <style scoped>
-.seats { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--c-border); border-radius: 10px; }
-.banner { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.seats { display: grid; gap: 4px; padding: 12px; border: 1px solid var(--c-border); border-radius: 10px; }
+.banner { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
 .banner.st-blocked { background: var(--c-active); color: var(--c-on-active); }
-.banner.st-grace { border: 2px solid var(--c-border-strong); }
-.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
-.tile { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--c-border); border-radius: 10px; }
+.banner.st-grace { border: 1px solid var(--c-border-strong); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.tile { display: flex; flex-direction: column; gap: 2px; padding: 12px; border: 1px solid var(--c-border); border-radius: 10px; }
 .tile strong { font-size: 18px; }
-.mods { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px; }
-.mod { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--c-border); border-radius: 10px; }
+.mods { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+.mod { display: flex; gap: 12px; align-items: flex-start; padding: 12px; border: 1px solid var(--c-border); border-radius: 10px; }
 .mod.off { opacity: .6; }
-.mod .tick { flex: 0 0 24px; height: 24px; border-radius: 50%; border: 2px solid var(--c-border-strong); display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700; }
+.mod .tick { flex: 0 0 24px; height: 24px; border-radius: 50%; border: 1px solid var(--c-border-strong); display: inline-flex; align-items: center; justify-content: center; }
 .mod .tick.ok { background: var(--c-primary); border-color: var(--c-primary); color: var(--c-on-primary); }
 .col { flex-direction: column; align-items: stretch; gap: 8px; }
 .click { cursor: pointer; }
-.chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.chip { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--c-border-strong); font-size: 13px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { padding: 4px 12px; border-radius: 999px; border: 1px solid var(--c-border-strong); font-size: 13px; }
 .chip.blocked { text-decoration: line-through; opacity: .55; }
-.bar { height: 10px; border-radius: 6px; background: var(--c-secondary); overflow: hidden; }
-.bar span { display: block; height: 100%; background: var(--c-primary); border-radius: 6px; }
-.steps { display: grid; gap: 10px; }
+.bar { height: 8px; border-radius: 4px; background: var(--c-secondary); overflow: hidden; }
+.bar span { display: block; height: 100%; background: var(--c-primary); }
+.steps { display: grid; gap: 12px; }
 .step { display: flex; gap: 12px; align-items: flex-start; }
-.tick { flex: 0 0 24px; height: 24px; border-radius: 50%; border: 2px solid var(--c-border-strong); display: inline-flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 700; }
+.tick { flex: 0 0 24px; height: 24px; border-radius: 50%; border: 1px solid var(--c-border-strong); display: inline-flex; align-items: center; justify-content: center; }
 .step.ok .tick { background: var(--c-primary); border-color: var(--c-primary); color: var(--c-on-primary, var(--c-surface)); }
-.kv { display: grid; grid-template-columns: 120px 1fr; gap: 6px 12px; }
+.kv { display: grid; grid-template-columns: 120px 1fr; gap: 8px 12px; }
 .mid { font-size: 20px; }
-.cred { padding: 14px; border: 1px dashed var(--c-border-strong); border-radius: 12px; }
+.cred { padding: 16px; border: 1px dashed var(--c-border-strong); border-radius: 12px; }
 .sel { user-select: all; word-break: break-all; font-size: 20px; }
-.mono { font-family: ui-monospace, Consolas, monospace; letter-spacing: 1px; }
+.mono { font-family: ui-monospace, Consolas, monospace; letter-spacing: .5px; }
 </style>

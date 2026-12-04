@@ -4,6 +4,7 @@ import { createPinia } from 'pinia'
 import { applyPalette, initTheme } from '@shared/theme/palette.js'
 import { configureApi } from '@shared/api/client'
 import '@shared/styles/base.css'
+import './pos.css'
 import App from './App.vue'
 import router from './router'
 
