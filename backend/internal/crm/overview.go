@@ -119,6 +119,9 @@ func (h *Handler) BrandOverview(w http.ResponseWriter, r *http.Request) {
 			return true
 		}
 		on, mentioned := flags[k]
+		if k == auth.BarcodeFeature { // an add-on: off unless the plan says so
+			return usable && on
+		}
 		return usable && (!mentioned || on)
 	}
 	modules := []moduleRow{{Label: coreLabel, On: usable, Core: true, Enforced: true, Note: coreDesc}}

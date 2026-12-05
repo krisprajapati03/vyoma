@@ -117,7 +117,8 @@ func (h *Handler) GetBrand(w http.ResponseWriter, r *http.Request) {
 	var leadName string
 	var maxOutlets, maxUsers *int
 	var showFoodType bool
-	_ = h.DB.QueryRow(ctx, `SELECT show_food_type FROM core.brands WHERE id=$1::bigint`, id).Scan(&showFoodType)
+	businessType := "restaurant"
+	_ = h.DB.QueryRow(ctx, `SELECT show_food_type, business_type FROM core.brands WHERE id=$1::bigint`, id).Scan(&showFoodType, &businessType)
 	err := h.DB.QueryRow(ctx, `
 		SELECT b.id::text, b.name, COALESCE(b.legal_name,''), COALESCE(b.owner_name,''), COALESCE(b.phone,''), COALESCE(b.email,''),
 		       b.is_active, b.created_at,
@@ -195,6 +196,7 @@ func (h *Handler) GetBrand(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{
 		"brand": b, "legal_name": legal, "lead_id": leadID, "lead_name": leadName,
 		"max_outlets": maxOutlets, "max_users": maxUsers, "show_food_type": showFoodType,
+		"business_type": businessType,
 		"outlets": outlets, "subscriptions": subs, "staff_by_role": roleCounts, "open_tickets": openTickets,
 	})
 }
@@ -207,6 +209,8 @@ type brandIn struct {
 	Email     string `json:"email"`
 	// show the veg / non-veg marks on the guest QR menu; nil = leave as it is
 	ShowFoodType *bool `json:"show_food_type"`
+	// restaurant (hotel) or kirana (shop); "" = leave as it is
+	BusinessType string `json:"business_type"`
 }
 
 func (h *Handler) UpdateBrand(w http.ResponseWriter, r *http.Request) {
@@ -232,11 +236,14 @@ func (h *Handler) UpdateBrand(w http.ResponseWriter, r *http.Request) {
 	case in.Email != "" && !emailRe.MatchString(in.Email):
 		bad(w, "enter a valid email address")
 		return
+	case in.BusinessType != "" && !oneOf(in.BusinessType, businessTypes...):
+		bad(w, "business type must be restaurant or kirana")
+		return
 	}
 	tag, err := h.DB.Exec(r.Context(), `
 		UPDATE core.brands SET name=$2, legal_name=NULLIF($3,''), owner_name=NULLIF($4,''), phone=NULLIF($5,''), email=NULLIF($6,''),
-		       show_food_type=COALESCE($7, show_food_type) WHERE id=$1::bigint`,
-		id, in.Name, in.LegalName, in.OwnerName, in.Phone, in.Email, in.ShowFoodType)
+		       show_food_type=COALESCE($7, show_food_type), business_type=COALESCE(NULLIF($8,''), business_type) WHERE id=$1::bigint`,
+		id, in.Name, in.LegalName, in.OwnerName, in.Phone, in.Email, in.ShowFoodType, in.BusinessType)
 	if err != nil {
 		httpx.Fail(w, err)
 		return

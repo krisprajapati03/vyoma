@@ -5,6 +5,7 @@ package catalog
 import (
 	"context"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/crew/online-pos/backend/internal/auth"
@@ -159,6 +160,7 @@ type item struct {
 	VariantCount int    `json:"variant_count"`
 	Image        string `json:"image"` // photo link for the customer QR menu, "" = none
 	GroupCount   int    `json:"group_count"`
+	Barcode      string `json:"barcode"` // kirana shops only, "" = none
 }
 
 func (h *Handler) ListItems(w http.ResponseWriter, r *http.Request) {
@@ -167,7 +169,7 @@ func (h *Handler) ListItems(w http.ResponseWriter, r *http.Request) {
 		       i.price, oi.price, COALESCE(oi.is_available,true), i.outside_gst, i.sort_order, i.is_active, i.sold_by,
 		       (SELECT count(*) FROM catalog.item_variants v WHERE v.item_id=i.id AND v.is_active),
 		       (SELECT count(*) FROM catalog.item_modifier_groups x WHERE x.item_id=i.id),
-		       ''||`+ImageURLExpr+`
+		       ''||`+ImageURLExpr+`, COALESCE(i.barcode,'')
 		FROM catalog.items i
 		JOIN catalog.categories c ON c.id=i.category_id
 		LEFT JOIN catalog.outlet_items oi ON oi.item_id=i.id AND oi.outlet_id=$2::bigint
@@ -182,7 +184,7 @@ func (h *Handler) ListItems(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var it item
 		if err := rows.Scan(&it.ID, &it.CategoryID, &it.CategoryName, &it.Name, &it.Description, &it.FoodType,
-			&it.Price, &it.OutletPrice, &it.IsAvailable, &it.OutsideGST, &it.SortOrder, &it.IsActive, &it.SoldBy, &it.VariantCount, &it.GroupCount, &it.Image); err != nil {
+			&it.Price, &it.OutletPrice, &it.IsAvailable, &it.OutsideGST, &it.SortOrder, &it.IsActive, &it.SoldBy, &it.VariantCount, &it.GroupCount, &it.Image, &it.Barcode); err != nil {
 			httpx.Fail(w, err)
 			return
 		}
@@ -200,10 +202,35 @@ type itemIn struct {
 	OutsideGST  bool   `json:"outside_gst"`
 	SortOrder   int    `json:"sort_order"`
 	SoldBy      string `json:"sold_by"` // unit | weight (price is then per 1 Kg)
+	Barcode     string `json:"barcode"` // optional, only for a kirana shop whose plan has barcode scanning
+}
+
+var barcodeRe = regexp.MustCompile(`^[A-Za-z0-9._-]{4,40}$`)
+
+// checkBarcode refuses a barcode when the brand is not a kirana shop with the barcode plan, or when another live
+// item already uses it. It answers the client itself and returns false in those cases.
+func (h *Handler) checkBarcode(w http.ResponseWriter, r *http.Request, in *itemIn, itemID string) bool {
+	if in.Barcode == "" {
+		return true
+	}
+	if !auth.BarcodeOn(r.Context(), h.DB, brandID(r)) {
+		httpx.Error(w, http.StatusForbidden, "barcode scanning is not included in your plan. Contact support to upgrade")
+		return false
+	}
+	var other string
+	err := h.DB.QueryRow(r.Context(), `
+		SELECT name FROM catalog.items WHERE brand_id=$1::bigint AND barcode=$2 AND is_active AND id<>COALESCE(NULLIF($3,'')::bigint,0) LIMIT 1`,
+		brandID(r), in.Barcode, itemID).Scan(&other)
+	if err == nil {
+		httpx.Error(w, http.StatusConflict, "this barcode is already used by "+other)
+		return false
+	}
+	return true
 }
 
 func (in *itemIn) valid(w http.ResponseWriter) bool {
 	in.Name = strings.TrimSpace(in.Name)
+	in.Barcode = strings.TrimSpace(in.Barcode)
 	if in.SoldBy == "" {
 		in.SoldBy = "unit"
 	}
@@ -220,6 +247,8 @@ func (in *itemIn) valid(w http.ResponseWriter) bool {
 		httpx.Error(w, http.StatusBadRequest, "sold by must be unit or weight")
 	case len(in.Description) > 500:
 		httpx.Error(w, http.StatusBadRequest, "description is too long")
+	case in.Barcode != "" && !barcodeRe.MatchString(in.Barcode):
+		httpx.Error(w, http.StatusBadRequest, "barcode must be 4 to 40 letters, digits or - . _ (no spaces)")
 	default:
 		return true
 	}
@@ -243,11 +272,14 @@ func (h *Handler) CreateItem(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusBadRequest, "choose a valid category")
 		return
 	}
+	if !h.checkBarcode(w, r, &in, "") {
+		return
+	}
 	var id string
 	err := h.DB.QueryRow(r.Context(), `
-		INSERT INTO catalog.items (brand_id, category_id, name, description, food_type, price, outside_gst, sort_order, sold_by)
-		VALUES ($1::bigint,$2::bigint,$3,NULLIF($4,''),$5,$6,$7,$8,$9) RETURNING id::text`,
-		brandID(r), in.CategoryID, in.Name, in.Description, in.FoodType, in.Price, in.OutsideGST, in.SortOrder, in.SoldBy).Scan(&id)
+		INSERT INTO catalog.items (brand_id, category_id, name, description, food_type, price, outside_gst, sort_order, sold_by, barcode)
+		VALUES ($1::bigint,$2::bigint,$3,NULLIF($4,''),$5,$6,$7,$8,$9,NULLIF($10,'')) RETURNING id::text`,
+		brandID(r), in.CategoryID, in.Name, in.Description, in.FoodType, in.Price, in.OutsideGST, in.SortOrder, in.SoldBy, in.Barcode).Scan(&id)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -268,11 +300,18 @@ func (h *Handler) UpdateItem(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusBadRequest, "choose a valid category")
 		return
 	}
+	if !h.checkBarcode(w, r, &in, id) {
+		return
+	}
+	// With no barcode permission the field is left as it is (COALESCE of the old value), so a plan downgrade
+	// or an edit from a screen without the field never wipes the stored barcodes.
 	tag, err := h.DB.Exec(r.Context(), `
 		UPDATE catalog.items SET category_id=$3::bigint, name=$4, description=NULLIF($5,''), food_type=$6,
-		       price=$7, outside_gst=$8, sort_order=$9, sold_by=$10
+		       price=$7, outside_gst=$8, sort_order=$9, sold_by=$10,
+		       barcode=CASE WHEN $12 THEN NULLIF($11,'') ELSE barcode END
 		WHERE id=$1::bigint AND brand_id=$2::bigint`,
-		id, brandID(r), in.CategoryID, in.Name, in.Description, in.FoodType, in.Price, in.OutsideGST, in.SortOrder, in.SoldBy)
+		id, brandID(r), in.CategoryID, in.Name, in.Description, in.FoodType, in.Price, in.OutsideGST, in.SortOrder, in.SoldBy,
+		in.Barcode, auth.BarcodeOn(r.Context(), h.DB, brandID(r)))
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -351,6 +390,7 @@ type menuItem struct {
 	Variants []variantView `json:"variants"`
 	// ids of the add-on groups of this item (the groups themselves are listed once, in "modifier_groups")
 	GroupIDs []string `json:"group_ids"`
+	Barcode  string   `json:"barcode"` // only sent when this brand may scan barcodes
 }
 
 // MenuOptions loads sizes and add-ons for the whole brand once (shared by the staff menu and the QR menu).
@@ -455,7 +495,7 @@ func (h *Handler) Menu(w http.ResponseWriter, r *http.Request) {
 	items := []menuItem{}
 	irow, err := h.DB.Query(ctx, `
 		SELECT i.id::text, i.category_id::text, i.name, i.food_type,
-		       COALESCE(oi.price, i.price), COALESCE(oi.is_available,true), i.outside_gst, i.sold_by
+		       COALESCE(oi.price, i.price), COALESCE(oi.is_available,true), i.outside_gst, i.sold_by, COALESCE(i.barcode,'')
 		FROM catalog.items i
 		JOIN catalog.categories c ON c.id=i.category_id AND c.is_active
 		LEFT JOIN catalog.outlet_items oi ON oi.item_id=i.id AND oi.outlet_id=$2::bigint
@@ -468,7 +508,7 @@ func (h *Handler) Menu(w http.ResponseWriter, r *http.Request) {
 	defer irow.Close()
 	for irow.Next() {
 		var it menuItem
-		if err := irow.Scan(&it.ID, &it.CategoryID, &it.Name, &it.FoodType, &it.Price, &it.Available, &it.OutsideGST, &it.SoldBy); err != nil {
+		if err := irow.Scan(&it.ID, &it.CategoryID, &it.Name, &it.FoodType, &it.Price, &it.Available, &it.OutsideGST, &it.SoldBy, &it.Barcode); err != nil {
 			httpx.Fail(w, err)
 			return
 		}
@@ -481,8 +521,12 @@ func (h *Handler) Menu(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, err)
 		return
 	}
+	scan := auth.BarcodeOn(ctx, h.DB, brandID(r))
 	used := map[string]bool{}
 	for i := range items {
+		if !scan {
+			items[i].Barcode = ""
+		}
 		items[i].Variants = variants[items[i].ID]
 		if items[i].Variants == nil {
 			items[i].Variants = []variantView{}

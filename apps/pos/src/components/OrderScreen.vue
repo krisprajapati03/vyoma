@@ -21,6 +21,8 @@ import PayModal from './PayModal.vue'
 import CancelSlip80mm from '@shared/ui/CancelSlip80mm.vue'
 import BillPreview80mm from '@shared/ui/BillPreview80mm.vue'
 import Icon from '@/components/Icon.vue'
+import CameraScan from '@/components/CameraScan.vue'
+import { listenForScans, beep } from '@/scanner'
 
 const props = defineProps({ mode: { type: String, default: 'pos' } }) // 'pos' | 'waiter'
 
@@ -100,7 +102,9 @@ async function loadRunning() {
 const offs = []
 let tick
 let debounce
+let stopScan = () => {}
 onMounted(async () => {
+  stopScan = listenForScans(onBarcode, scanReady)
   auth.loadMe().catch(() => {}) // picks up admin switches (like direct takeaway billing) without a new login
   try {
     setup.value = await api('/setup/status')
@@ -113,7 +117,7 @@ onMounted(async () => {
   for (const t of ['table.updated', 'kot.updated', 'resync']) offs.push(onLive(t, reload))
   tick = setInterval(() => { now.value = Date.now() }, 30000)
 })
-onBeforeUnmount(() => { offs.forEach((f) => f()); clearInterval(tick); clearTimeout(debounce); clearTimeout(searchTimer) })
+onBeforeUnmount(() => { stopScan(); offs.forEach((f) => f()); clearInterval(tick); clearTimeout(debounce); clearTimeout(searchTimer) })
 
 // ---------------------------------------------------------------- step 1
 const activeByTable = computed(() => Object.fromEntries(active.value.filter((a) => a.table_id).map((a) => [a.table_id, a])))
@@ -262,6 +266,26 @@ function pickItem(i) {
   else cart.add(i)
 }
 function addWithOptions(o) { cart.add(optionsFor.value, o); optionsFor.value = null }
+
+// ---------------------------------------------------------------- barcode scanner (kirana shops with the barcode plan)
+// The server only sends barcodes, and features.barcode_scan, to a kirana brand whose plan includes it.
+const scanOn = computed(() => !!auth.me?.features?.barcode_scan)
+const camera = ref(false)       // the camera scan window
+const barcodeItems = computed(() => new Map((menu.value?.items || []).filter((i) => i.barcode).map((i) => [i.barcode, i])))
+// no scan while a pop-up (size picker, weight, payment, receipt ...) is open: it would land behind it
+const scanReady = () => scanOn.value && !weigh.value && !optionsFor.value && !showPay.value && !cancelAsk.value
+  && !receipt.value && !quick.value && !newOrder.value && !picker.value && !slip.value
+function onBarcode(code) {
+  if (!c.value) { beep(false); toast.error('Choose a table or takeaway first, then scan'); return }
+  if (!menu.value) { beep(false); toast.error('The menu is still loading, scan again'); return }
+  const item = barcodeItems.value.get(code)
+  if (!item) { beep(false); toast.error(`Barcode ${code} is not on any item`); return }
+  if (!item.available) { beep(false); toast.error(`${item.name} is sold out`); return }
+  beep(true)
+  pickItem(item) // same rules as a tap: weight and size/add-on items open their window, the rest go straight in
+  if (weigh.value || optionsFor.value) camera.value = false // its window needs the screen; scan again after
+  else toast.ok(`${item.name} × ${qtyOf(item.id)}`)
+}
 const fromPrice = (i) => (i.variants?.length ? Math.min(...i.variants.map((v) => v.price)) : i.price)
 const weighGrams = computed(() => {
   const w = weigh.value
@@ -397,7 +421,7 @@ function slipClosed() {
         <ul class="need">
           <li :class="{ done: setup?.categories > 0 }">Menu categories</li>
           <li :class="{ done: setup?.items > 0 }">Menu items</li>
-          <li :class="{ done: setup?.tables > 0 }">Tables</li>
+          <li v-if="setup?.needs_tables !== false" :class="{ done: setup?.tables > 0 }">Tables</li>
         </ul>
         <button class="btn btn-outline" @click="$router.go(0)">Check again</button>
       </div>
@@ -488,6 +512,7 @@ function slipClosed() {
         <div class="row bar" :class="{ searching: searchFocus }">
           <button v-show="!searchFocus" class="btn btn-outline btn-sm" @click="back"><Icon name="back" /> Back</button>
           <input class="input" v-model="search" placeholder="Search item" @focus="searchFocus = true" @blur="searchFocus = false" />
+          <button v-if="scanOn" v-show="!searchFocus" class="btn btn-outline btn-sm" @click="camera = true">Scan</button>
           <strong v-show="!searchFocus" class="where">{{ c.label }}</strong>
         </div>
 
@@ -641,6 +666,8 @@ function slipClosed() {
         <div class="pick"><button v-for="t in freeNow" :key="t.id" class="btn btn-outline" @click="startNew('table', t)">{{ t.name }}</button></div>
       </div>
     </Modal>
+
+    <CameraScan v-if="camera && c" @scan="onBarcode" @close="camera = false" />
 
     <ItemOptions v-if="optionsFor" :item="optionsFor" :groups="menu?.modifier_groups || []" @add="addWithOptions" @close="optionsFor = null" />
 

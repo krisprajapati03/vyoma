@@ -28,7 +28,7 @@ const f = ref({
   brand_name: '', legal_name: '',
   outlet_name: '', code: 'MAIN', city: '', state_code: '27', outlet_phone: '', address: '',
   owner_name: '', owner_email: '', owner_phone: '',
-  plan_id: '', trial_days: 14, billing_cycle: 'monthly',
+  plan_id: '', trial_days: 14, billing_cycle: 'monthly', business_type: 'restaurant',
 })
 const activePlans = computed(() => plans.value.filter((p) => p.is_active))
 const plan = computed(() => plans.value.find((p) => p.id === f.value.plan_id))
@@ -81,6 +81,7 @@ async function submit() {
         brand: { name: v.brand_name, legal_name: v.legal_name },
         outlet: { name: v.outlet_name, code: v.code, city: v.city, state_code: v.state_code, phone: v.outlet_phone, address: v.address },
         owner: { name: v.owner_name, email: v.owner_email, phone: v.owner_phone },
+        business_type: v.business_type,
         plan_id: v.plan_id, trial_days: Number(v.trial_days), billing_cycle: v.billing_cycle,
       },
     })
@@ -223,8 +224,15 @@ async function copy(text) { toast.show((await copyText(text)) ? 'Copied' : 'Coul
       <!-- STEP 3: plan -->
       <form v-else class="stack" @submit.prevent="submit">
         <div class="card pad stack">
-          <h3>Plan and trial</h3>
+          <h3>Business type and plan</h3>
           <div class="form-grid">
+            <label class="field full"><span class="label">What kind of business is this?</span>
+              <select v-model="f.business_type" class="input" required>
+                <option value="restaurant">Restaurant / Hotel (tables, KOT)</option>
+                <option value="kirana">Kirana / Shop (counter billing, barcode)</option>
+              </select>
+              <span class="hint">Fix this now. Features like barcode scanning exist only for Kirana / Shop, and only when the plan includes them.</span>
+            </label>
             <label class="field"><span class="label">Plan</span>
               <select v-model="f.plan_id" class="input" required>
                 <option v-for="p in activePlans" :key="p.id" :value="p.id">{{ p.name }} - {{ formatINR(p.price_monthly) }}/month</option>

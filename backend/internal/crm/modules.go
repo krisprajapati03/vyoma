@@ -20,7 +20,11 @@ var moduleCatalog = []struct{ Key, Label, Desc string }{
 	{"reports", "Reports", "Sales and business reports"},
 	{"qr_ordering", "QR table ordering", "Guests order from the table, staff approve"},
 	{"loyalty", "Customers and loyalty points", "Customer list, earn points on every bill, redeem points as discount"},
+	{"barcode_scan", "Barcode scanning (kirana shops only)", "Scan a barcode at the counter and the item goes into the bill. Works only for brands set as Kirana / shop, off unless the plan switches it on"},
 }
+
+// businessTypes are what the CRM decides when a lead becomes a customer.
+var businessTypes = []string{"restaurant", "kirana"}
 
 const coreKey = "core"
 const coreLabel = "Billing and POS"

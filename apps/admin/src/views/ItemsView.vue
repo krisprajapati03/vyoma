@@ -6,8 +6,13 @@ import { formatINR, toPaise, toRupees } from '@shared/api/money'
 import { shrinkPhoto } from '@shared/api/image'
 import Modal from '@shared/ui/Modal.vue'
 import ConfirmModal from '@shared/ui/ConfirmModal.vue'
+import { useAuth } from '@/stores/auth'
 
 const toast = useToast()
+const auth = useAuth()
+// Barcode: only a kirana shop whose plan includes it can set one. A kirana shop without it sees how to get it; a hotel sees nothing.
+const barcodeOn = computed(() => !!auth.me?.features?.barcode_scan)
+const barcodeOffer = computed(() => auth.me?.business_type === 'kirana' && !barcodeOn.value)
 const items = ref([])
 const cats = ref([])
 const loading = ref(true)
@@ -29,7 +34,7 @@ onMounted(load)
 const shown = computed(() => {
   const q = search.value.trim().toLowerCase()
   return items.value.filter((i) =>
-    (catFilter.value === 'all' || i.category_id === catFilter.value) && (!q || i.name.toLowerCase().includes(q)))
+    (catFilter.value === 'all' || i.category_id === catFilter.value) && (!q || i.name.toLowerCase().includes(q) || (barcodeOn.value && (i.barcode || '').toLowerCase().includes(q))))
 })
 
 // when some items have photos, the ones without get an empty frame so names stay lined up
@@ -42,14 +47,14 @@ const foodTypes = [
 function openNew() {
   form.value = {
     name: '', category_id: catFilter.value !== 'all' ? catFilter.value : (cats.value[0]?.id || ''), price: '',
-    food_type: 'veg', sold_by: 'unit', outside_gst: false, description: '', sort_order: 0, outlet_price: '', available: true,
+    food_type: 'veg', sold_by: 'unit', outside_gst: false, description: '', sort_order: 0, outlet_price: '', available: true, barcode: '',
     variants: [], group_ids: [], _optionsLoaded: true, image: '', _photo: null, _removePhoto: false,
   }
 }
 function openEdit(i) {
   form.value = {
     id: i.id, name: i.name, category_id: i.category_id, price: toRupees(i.price), food_type: i.food_type, sold_by: i.sold_by || 'unit',
-    outside_gst: i.outside_gst, description: i.description, sort_order: i.sort_order,
+    outside_gst: i.outside_gst, description: i.description, sort_order: i.sort_order, barcode: i.barcode || '',
     outlet_price: i.outlet_price == null ? '' : toRupees(i.outlet_price), available: i.is_available,
     _hadOutlet: i.outlet_price != null || !i.is_available,
     variants: [], group_ids: [], _optionsLoaded: false, image: i.image || '', _photo: null, _removePhoto: false,
@@ -86,6 +91,7 @@ async function save() {
       category_id: f.category_id, name: f.name, description: f.description, food_type: f.food_type,
       price: toPaise(f.price), sold_by: f.sold_by, outside_gst: f.outside_gst, sort_order: Number(f.sort_order) || 0,
     }
+    if (barcodeOn.value) body.barcode = (f.barcode || '').trim() // without the feature the server keeps the old value
     let id = f.id
     if (id) await api(`/items/${id}`, { method: 'PUT', body })
     else id = (await api('/items', { method: 'POST', body })).id
@@ -164,6 +170,7 @@ async function remove() {
               <div class="title">{{ i.name }}</div>
               <div class="small muted">
                 {{ i.category_name }}
+                <span v-if="barcodeOn && i.barcode"> · barcode {{ i.barcode }}</span>
                 <span v-if="i.outside_gst"> · no GST</span>
                 <span v-if="i.outlet_price != null"> · outlet price</span>
                 <span v-if="i.variant_count"> · {{ i.variant_count }} sizes</span>
@@ -198,6 +205,15 @@ async function remove() {
           <input class="input" type="number" min="0" max="100000" step="0.01" inputmode="decimal" v-model="form.price" required />
           <span class="hint">Enter the menu price. GST is added on the bill, not here.</span>
         </label>
+        <label v-if="barcodeOn" class="field full"><span class="label">Barcode (optional)</span>
+          <!-- a scanner types the digits and presses Enter: Enter must not save the form -->
+          <input class="input" v-model="form.barcode" maxlength="40" inputmode="text" autocomplete="off" placeholder="Click here, then scan the packet" @keydown.enter.prevent />
+          <span class="hint">At the counter, scanning this barcode adds the item to the bill. One barcode can belong to one item only.</span>
+        </label>
+        <div v-else-if="barcodeOffer" class="field full offer">
+          <span class="label">Barcode scanning</span>
+          <span class="hint">Scan a packet at the counter and the item goes straight into the bill. It is not in your current plan. Contact support to add it.</span>
+        </div>
         <div class="field full"><span class="label">Type</span>
           <div class="seg">
             <button v-for="t in foodTypes" :key="t.v" type="button" :class="{ on: form.food_type === t.v }" @click="form.food_type = t.v">{{ t.t }}</button>
@@ -274,6 +290,7 @@ async function remove() {
 </template>
 
 <style scoped>
+.offer { padding: 12px; border: 1px dashed var(--c-border-strong); border-radius: 10px; }
 .search { max-width: 360px; }
 .chips { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; }
 .chip {

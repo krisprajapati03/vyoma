@@ -47,12 +47,16 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 	var name string
 	_ = h.DB.QueryRow(r.Context(), `SELECT name FROM core.users WHERE id=$1::bigint`, c.Subject).Scan(&name)
 	var quickCancel bool
-	_ = h.DB.QueryRow(r.Context(), `SELECT quick_cancel FROM core.brands WHERE id=$1::bigint`, c.BrandID).Scan(&quickCancel)
+	businessType := "restaurant"
+	_ = h.DB.QueryRow(r.Context(), `SELECT quick_cancel, business_type FROM core.brands WHERE id=$1::bigint`, c.BrandID).Scan(&quickCancel, &businessType)
+	feats := auth.FeatureMap(r.Context(), h.DB, c.BrandID, "qr_ordering", "inventory")
+	feats[auth.BarcodeFeature] = auth.BarcodeOn(r.Context(), h.DB, c.BrandID)
 	httpx.JSON(w, http.StatusOK, map[string]any{
 		"quick_cancel":    quickCancel,
+		"business_type":   businessType,
 		"takeaway_direct": h.takeawayDirect(r),
 		"id":              c.Subject, "name": name, "role": c.Role, "brand_id": c.BrandID, "perms": c.Perms, "outlets": outlets,
-		"features": auth.FeatureMap(r.Context(), h.DB, c.BrandID, "qr_ordering", "inventory"),
+		"features": feats,
 	})
 }
 
@@ -204,7 +208,12 @@ func (h *Handler) SetupStatus(w http.ResponseWriter, r *http.Request) {
 		Staff      int  `json:"staff"`
 		HasUPI     bool `json:"has_upi"`
 		Ready      bool `json:"ready_for_orders"`
+		// NeedsTables is false for a kirana shop: it bills at the counter and has no tables.
+		NeedsTables bool `json:"needs_tables"`
 	}
+	businessType := "restaurant"
+	_ = h.DB.QueryRow(r.Context(), `SELECT business_type FROM core.brands WHERE id=$1::bigint`, brandID(r)).Scan(&businessType)
+	s.NeedsTables = businessType != "kirana"
 	err := h.DB.QueryRow(r.Context(), `
 		SELECT
 		 (SELECT count(*) FROM catalog.categories WHERE brand_id=$1::bigint AND is_active),
@@ -218,6 +227,6 @@ func (h *Handler) SetupStatus(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, err)
 		return
 	}
-	s.Ready = s.Categories > 0 && s.Items > 0 && s.Tables > 0
+	s.Ready = s.Categories > 0 && s.Items > 0 && (s.Tables > 0 || !s.NeedsTables)
 	httpx.JSON(w, http.StatusOK, s)
 }

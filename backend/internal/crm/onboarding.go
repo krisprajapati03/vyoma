@@ -27,6 +27,8 @@ type onboardIn struct {
 		Email string `json:"email"`
 		Phone string `json:"phone"`
 	} `json:"owner"`
+	// restaurant (hotel) or kirana (shop). Decided here, when the lead becomes a customer; it drives which features exist.
+	BusinessType string `json:"business_type"`
 	PlanID       string `json:"plan_id"`
 	TrialDays    int    `json:"trial_days"`
 	BillingCycle string `json:"billing_cycle"`
@@ -48,6 +50,9 @@ func (h *Handler) Onboard(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.BillingCycle == "" {
 		in.BillingCycle = "monthly"
+	}
+	if in.BusinessType == "" {
+		in.BusinessType = "restaurant"
 	}
 	if o.Code == "" {
 		o.Code = "MAIN"
@@ -81,6 +86,8 @@ func (h *Handler) Onboard(w http.ResponseWriter, r *http.Request) {
 		bad(w, "enter a valid owner email (it is the owner's login)")
 	case !phoneRe.MatchString(in.Owner.Phone):
 		bad(w, "enter a valid owner phone number")
+	case !oneOf(in.BusinessType, businessTypes...):
+		bad(w, "choose the business type: restaurant / hotel or kirana / shop")
 	case !httpx.IsID(in.PlanID):
 		bad(w, "choose a plan")
 	case in.TrialDays < 1 || in.TrialDays > 90:
@@ -157,9 +164,9 @@ func (h *Handler) doOnboard(w http.ResponseWriter, r *http.Request, in *onboardI
 	steps := []func() error{
 		func() error {
 			return tx.QueryRow(ctx, `
-				INSERT INTO core.brands (name, legal_name, owner_name, phone, email, lead_id)
-				VALUES ($1, NULLIF($2,''), $3, $4, $5, $6::bigint) RETURNING id::text`,
-				in.Brand.Name, in.Brand.LegalName, in.Owner.Name, in.Owner.Phone, in.Owner.Email, leadArg).Scan(&brandID)
+				INSERT INTO core.brands (name, legal_name, owner_name, phone, email, lead_id, business_type)
+				VALUES ($1, NULLIF($2,''), $3, $4, $5, $6::bigint, $7) RETURNING id::text`,
+				in.Brand.Name, in.Brand.LegalName, in.Owner.Name, in.Owner.Phone, in.Owner.Email, leadArg, in.BusinessType).Scan(&brandID)
 		},
 		func() error {
 			return tx.QueryRow(ctx, `
@@ -202,7 +209,7 @@ func (h *Handler) doOnboard(w http.ResponseWriter, r *http.Request, in *onboardI
 	}
 	if err := audit(ctx, tx, actor, "brand.onboard", "brand", brandID, map[string]any{
 		"brand": in.Brand.Name, "outlet": o.Name, "outlet_code": o.Code, "owner_email": in.Owner.Email,
-		"plan": planName, "trial_days": in.TrialDays, "lead_id": in.LeadID,
+		"plan": planName, "trial_days": in.TrialDays, "lead_id": in.LeadID, "business_type": in.BusinessType,
 	}); err != nil {
 		httpx.Fail(w, err)
 		return

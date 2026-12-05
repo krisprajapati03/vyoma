@@ -30,7 +30,9 @@ onMounted(load)
 
 const core = computed(() => modules.value.find((m) => m.core))
 const switches = computed(() => modules.value.filter((m) => !m.core))
-const isOn = (p, key) => (p.features || {})[key] !== false // a module a plan does not mention is on (old plans)
+// a module a plan does not mention is on (old plans), except add-ons like barcode_scan which are off unless switched on
+const addOns = ['barcode_scan']
+const isOn = (p, key) => (addOns.includes(key) ? (p.features || {})[key] === true : (p.features || {})[key] !== false)
 const included = (p) => switches.value.filter((m) => isOn(p, m.key)).map((m) => m.label)
 const extraFlags = (p) => Object.entries(p.features || {}).filter(([k, v]) => v && !modules.value.some((m) => m.key === k) && k !== 'multi_outlet').map(([k]) => k.replace(/_/g, ' '))
 

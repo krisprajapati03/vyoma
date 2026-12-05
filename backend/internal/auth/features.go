@@ -114,6 +114,24 @@ func FeatureOn(ctx context.Context, db *pgxpool.Pool, brandID, code string) bool
 	return !mentioned || on
 }
 
+// BarcodeFeature is the plan flag for barcode scanning. Unlike other flags it is OFF unless the plan says true,
+// because it is an add-on that only kirana (shop) customers buy.
+const BarcodeFeature = "barcode_scan"
+
+// BarcodeOn says whether this brand may use barcode scanning: it must be a kirana shop (set in the CRM when the
+// lead was converted) AND its plan must include barcode_scan. A hotel never gets it, whatever the plan.
+func BarcodeOn(ctx context.Context, db *pgxpool.Pool, brandID string) bool {
+	var kind string
+	if err := db.QueryRow(ctx, `SELECT business_type FROM core.brands WHERE id=$1::bigint`, brandID).Scan(&kind); err != nil || kind != "kirana" {
+		return false
+	}
+	feats, err := loadFeatures(ctx, db, brandID)
+	if err != nil {
+		return false
+	}
+	return feats["*"] || (feats["_plan"] && feats[BarcodeFeature])
+}
+
 // FeatureMap returns the on/off state of the named features for the screens.
 func FeatureMap(ctx context.Context, db *pgxpool.Pool, brandID string, codes ...string) map[string]bool {
 	out := map[string]bool{}
