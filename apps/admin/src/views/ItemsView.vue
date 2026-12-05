@@ -6,12 +6,15 @@ import { formatINR, toPaise, toRupees } from '@shared/api/money'
 import { shrinkPhoto } from '@shared/api/image'
 import Modal from '@shared/ui/Modal.vue'
 import ConfirmModal from '@shared/ui/ConfirmModal.vue'
+import CameraScan from '@shared/ui/CameraScan.vue'
 import { useAuth } from '@/stores/auth'
 
 const toast = useToast()
 const auth = useAuth()
 // Barcode: only a kirana shop whose plan includes it can set one. A kirana shop without it sees how to get it; a hotel sees nothing.
 const barcodeOn = computed(() => !!auth.me?.features?.barcode_scan)
+const camera = ref(false)
+function scanned(code) { form.value.barcode = code; camera.value = false; toast.ok('Barcode ' + code) }
 const barcodeOffer = computed(() => auth.me?.business_type === 'kirana' && !barcodeOn.value)
 const items = ref([])
 const cats = ref([])
@@ -205,11 +208,14 @@ async function remove() {
           <input class="input" type="number" min="0" max="100000" step="0.01" inputmode="decimal" v-model="form.price" required />
           <span class="hint">Enter the menu price. GST is added on the bill, not here.</span>
         </label>
-        <label v-if="barcodeOn" class="field full"><span class="label">Barcode (optional)</span>
-          <!-- a scanner types the digits and presses Enter: Enter must not save the form -->
-          <input class="input" v-model="form.barcode" maxlength="40" inputmode="text" autocomplete="off" placeholder="Click here, then scan the packet" @keydown.enter.prevent />
+        <div v-if="barcodeOn" class="field full"><span class="label">Barcode (optional)</span>
+          <div class="row">
+            <!-- a USB scanner types the digits and presses Enter: Enter must not save the form -->
+            <input class="input grow" v-model="form.barcode" maxlength="40" inputmode="text" autocomplete="off" placeholder="Scan the packet, or type the number" @keydown.enter.prevent />
+            <button type="button" class="btn btn-outline" @click="camera = true">Scan with camera</button>
+          </div>
           <span class="hint">At the counter, scanning this barcode adds the item to the bill. One barcode can belong to one item only.</span>
-        </label>
+        </div>
         <div v-else-if="barcodeOffer" class="field full offer">
           <span class="label">Barcode scanning</span>
           <span class="hint">Scan a packet at the counter and the item goes straight into the bill. It is not in your current plan. Contact support to add it.</span>
@@ -283,6 +289,8 @@ async function remove() {
         <button class="btn" form="itemform" :disabled="busy">Save item</button>
       </template>
     </Modal>
+
+    <CameraScan v-if="camera && form" @scan="scanned" @close="camera = false" />
 
     <ConfirmModal v-if="removing" title="Delete item" :message="`Remove &quot;${removing.name}&quot; from the menu? Past bills are not affected.`"
       confirm-text="Delete" :busy="busy" @confirm="remove" @close="removing = null" />

@@ -21,7 +21,7 @@ import PayModal from './PayModal.vue'
 import CancelSlip80mm from '@shared/ui/CancelSlip80mm.vue'
 import BillPreview80mm from '@shared/ui/BillPreview80mm.vue'
 import Icon from '@/components/Icon.vue'
-import CameraScan from '@/components/CameraScan.vue'
+import CameraScan from '@shared/ui/CameraScan.vue'
 import { listenForScans, beep } from '@/scanner'
 
 const props = defineProps({ mode: { type: String, default: 'pos' } }) // 'pos' | 'waiter'

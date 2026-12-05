@@ -48,7 +48,7 @@
     if (!v('contact_name')) bad('contact_name', 'Please enter your name');
     var digits = v('phone').replace(/[\s\-()]/g, '').replace(/^(\+?91|0)(?=\d{10}$)/, '');
     if (!/^[6-9]\d{9}$/.test(digits)) bad('phone', 'Enter a valid 10 digit mobile number');
-    if (!v('business_name')) bad('business_name', 'Please enter your restaurant name');
+    if (!v('business_name')) bad('business_name', 'Please enter your restaurant or shop name');
     if (v('email') && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v('email'))) bad('email', 'Enter a valid email or leave it empty');
     if (first) first.focus();
     return ok;
@@ -81,4 +81,14 @@
       })
       .then(function () { btn.disabled = false; btn.textContent = 'Request free demo'; });
   });
+})();
+
+// scroll reveal
+(function () {
+  if (!('IntersectionObserver' in window) || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  var els = document.querySelectorAll('.card, .app, .tour-item, .tour .frame, .kirana .frame, .steps li, .flow li, .mod, .checks li, .quote');
+  var io = new IntersectionObserver(function (es) {
+    es.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } });
+  }, { threshold: 0.12, rootMargin: '0px 0px -40px 0px' });
+  els.forEach(function (el, i) { el.classList.add('rv'); el.style.transitionDelay = (i % 3) * 70 + 'ms'; io.observe(el); });
 })();
