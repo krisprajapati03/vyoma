@@ -613,12 +613,43 @@ func CreateKOT(ctx context.Context, tx pgx.Tx, p KOTParams) (*KOTResult, error) 
 		}
 	}
 
+	// takeaway surcharge (outlets.takeaway_extra): added to every item except those marked no_takeaway_extra
+	var takeawayExtra int64
+	exempt := map[string]bool{}
+	if p.OrderType == "takeaway" {
+		if err := tx.QueryRow(ctx, `SELECT takeaway_extra FROM core.outlets WHERE id=$1::bigint`, p.OutletID).Scan(&takeawayExtra); err != nil {
+			return nil, err
+		}
+		if takeawayExtra > 0 {
+			ids := make([]string, 0, len(p.Items))
+			for _, it := range p.Items {
+				ids = append(ids, it.ItemID)
+			}
+			erows, err := tx.Query(ctx, `SELECT id::text FROM catalog.items WHERE no_takeaway_extra AND id::text = ANY($1)`, ids)
+			if err != nil {
+				return nil, err
+			}
+			for erows.Next() {
+				var id string
+				if err := erows.Scan(&id); err != nil {
+					erows.Close()
+					return nil, err
+				}
+				exempt[id] = true
+			}
+			erows.Close()
+		}
+	}
+
 	for idx, it := range p.Items {
 		pr := prices[it.ItemID]
 		unit, qty := pr.Price, it.Qty
 		opt := opts[idx]
 		if opt.HasOpts {
 			unit = opt.Price // size + add-ons already included; weighed items never have options
+		}
+		if takeawayExtra > 0 && pr.SoldBy != "weight" && !exempt[it.ItemID] {
+			unit += takeawayExtra
 		}
 		modsJSON := opt.Mods
 		if modsJSON == nil {

@@ -94,6 +94,22 @@ export class EscPos {
     return this
   }
 
+  // columns: cells = [{ t, w (fraction of the width), a: 'left'|'right' }]; each cell wraps inside its column
+  row(cells) {
+    const ws = cells.map((c) => Math.max(3, Math.floor(c.w * this.cols)))
+    ws[ws.length - 1] += this.cols - ws.reduce((a, b) => a + b, 0)
+    const wrapped = cells.map((c, i) => this.wrap(c.t ?? '', ws[i] - 1))
+    const n = Math.max(1, ...wrapped.map((x) => x.length))
+    for (let r = 0; r < n; r++) {
+      const line = cells.map((c, i) => {
+        const s = (wrapped[i][r] || '').slice(0, ws[i] - 1)
+        return c.a === 'right' ? s.padStart(ws[i] - 1) + ' ' : s.padEnd(ws[i])
+      }).join('')
+      this.println(line.trimEnd())
+    }
+    return this
+  }
+
   rule(ch = '-') { return this.println(ch.repeat(this.cols)) }
   feed(n = 1) { return this.raw(ESC, 0x64, Math.min(n, 255)) }
   cut() { return this.feed(3).raw(GS, 0x56, 0x42, 0x03) } // feed, then partial cut

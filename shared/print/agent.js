@@ -11,6 +11,7 @@ const DEFAULTS = {
   autoPrintKot: false,
   autoPrintBill: false,
   copies: 1,
+  raster: true, // print text as a bold image: darker than the printer's own thin font
 }
 
 export function getPrintSettings() {
@@ -72,6 +73,6 @@ function run(printerKey, build) {
   }
 }
 
-export const printBill = (detail) => run('billPrinter', (s) => billToEscPos(detail, { width: s.width }))
-export const printKot = (kot, opts = {}) => run('kotPrinter', (s) => kotToEscPos(kot, { width: s.width, ...opts }))
-export const printCancel = (slip) => run('kotPrinter', (s) => cancelSlipToEscPos(slip, { width: s.width }))
+export const printBill = (detail) => run('billPrinter', (s) => billToEscPos(detail, { width: s.width, raster: s.raster !== false }))
+export const printKot = (kot, opts = {}) => run('kotPrinter', (s) => kotToEscPos(kot, { width: s.width, raster: s.raster !== false, ...opts }))
+export const printCancel = (slip) => run('kotPrinter', (s) => cancelSlipToEscPos(slip, { width: s.width, raster: s.raster !== false }))

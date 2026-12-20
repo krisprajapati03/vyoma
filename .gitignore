@@ -13,6 +13,7 @@ frontend/dev-dist/
 .env.local
 
 *.local.md
+*.local.xlsx
 
 # Claude Code local files (skills, settings, memory)
 .claude/

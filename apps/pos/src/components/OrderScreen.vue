@@ -381,6 +381,12 @@ const reasons = ['Customer changed mind', 'Wrong item punched', 'Wrong table', '
 // Brand switch (brands.quick_cancel, on for Galav): a Cancel button straight on the table card
 const quickCancel = computed(() => !!auth.me?.quick_cancel && canCancelAny.value)
 function askCancel(kind, kot, order) { cancelAsk.value = { kind, kot, order, reason: '' } }
+// the bill is printed but not paid yet: close the preview and ask for the reason
+function cancelFromBill() {
+  const d = receipt.value
+  receipt.value = null
+  askCancel('order', null, { id: d.order_id, label: d.table_name ? `Table ${d.table_name}` : 'this order' })
+}
 async function doCancel() {
   const a = cancelAsk.value
   busy.value = true
@@ -524,7 +530,7 @@ function slipClosed() {
           </div>
           <div class="igrid">
             <button v-for="i in items" :key="i.id" class="item card" :disabled="!i.available" @click="pickItem(i)">
-              <span class="dot" :class="i.food_type" />
+              <span v-if="i.food_type !== 'none'" class="dot" :class="i.food_type" :title="i.food_type === 'non_veg' ? 'Non-veg' : i.food_type === 'egg' ? 'Contains egg' : 'Veg'"><i /></span>
               <span class="name">{{ i.name }}</span>
               <span class="price">{{ i.available ? (i.variants?.length ? 'from ' : '') + formatINR(fromPrice(i)) + (i.sold_by === 'weight' ? ' / kg' : '') : 'Sold out' }}</span>
               <span v-if="qtyOf(i.id)" class="qbadge">{{ qtyOf(i.id) }}</span>
@@ -637,6 +643,7 @@ function slipClosed() {
             <button class="btn" :disabled="cashBusy || !shift.isOpen" @click="collectCash">Collect cash</button>
           </div>
           <div v-if="cashChange != null" class="small bold">{{ cashChange >= 0 ? 'Return ' + formatINR(cashChange) : 'Short ' + formatINR(-cashChange) }}</div>
+          <button v-if="canCancelAny" class="btn btn-outline" @click="cancelFromBill">Cancel order</button>
         </div>
       </template>
     </BillPreview80mm>
@@ -789,11 +796,13 @@ function slipClosed() {
 .name { font-weight: 600; padding-right: 20px; overflow-wrap: anywhere; line-height: 1.35; }
 .price { margin-top: auto; padding-top: 2px; color: var(--c-text-muted); font-weight: 600; flex-shrink: 0; }
 .qbadge { position: absolute; bottom: 12px; right: 12px; min-width: 28px; height: 28px; padding: 0 8px; border-radius: 99px; display: grid; place-items: center; font-weight: 600; background: var(--c-active); color: var(--c-on-active); }
-.dot { position: absolute; top: 12px; right: 12px; width: 12px; height: 12px; border: 2px solid var(--c-text); }
-.dot.veg { border-radius: 2px; }
-.dot.non_veg { border-radius: 50%; background: var(--c-text); }
-.dot.egg { border-radius: 2px; background: var(--c-text-muted); }
-.dot.none { display: none; }
+/* FSSAI food marks, same as the QR menu: green dot = veg, red triangle = non-veg, amber dot = egg (colors from palette.js) */
+.dot { position: absolute; top: 12px; right: 12px; width: 16px; height: 16px; border: 1.5px solid var(--c-veg-mark); border-radius: 3px; display: grid; place-items: center; }
+.dot i { width: 8px; height: 8px; border-radius: 50%; background: var(--c-veg-mark); }
+.dot.non_veg { border-color: var(--c-non-veg-mark); }
+.dot.non_veg i { background: var(--c-non-veg-mark); border-radius: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.dot.egg { border-color: var(--c-egg-mark); }
+.dot.egg i { background: var(--c-egg-mark); }
 
 .cart { display: flex; flex-direction: column; gap: 12px; padding: 12px; min-height: 0; }
 .closecart { display: none; }
