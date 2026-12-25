@@ -56,7 +56,7 @@ let timer
 onMounted(async () => {
   await loadInfo()
   await loadSession()
-  timer = setInterval(() => { if (document.visibilityState === 'visible' && !invalid.value) loadSession() }, 4000)
+  timer = setInterval(() => { if (document.visibilityState === 'visible' && !invalid.value) loadSession() }, 8000)
 })
 onBeforeUnmount(() => clearInterval(timer))
 

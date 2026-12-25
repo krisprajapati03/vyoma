@@ -14,7 +14,7 @@ const setWaking = (on) => window.dispatchEvent(new CustomEvent('server-waking', 
 // no-cors: we do not need to read the answer, only to reach the server. Skipped in local dev (vite proxies /api).
 export function warmUp() {
   if (!import.meta.env?.PROD) return
-  fetch(API_ORIGIN + '/health', { mode: 'no-cors', cache: 'no-store' }).catch(() => {})
+  fetch(API_ORIGIN + '/livez', { mode: 'no-cors', cache: 'no-store' }).catch(() => {})
 }
 
 let keepWarm = false

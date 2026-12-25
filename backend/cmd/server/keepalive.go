@@ -24,13 +24,13 @@ func keepAlive(ctx context.Context) {
 	client := &http.Client{Timeout: 20 * time.Second}
 	t := time.NewTicker(10 * time.Minute)
 	defer t.Stop()
-	log.Printf("keep-alive: pinging %s/health every 10 minutes", base)
+	log.Printf("keep-alive: pinging %s/livez every 10 minutes (no database call)", base)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			resp, err := client.Get(base + "/health")
+			resp, err := client.Get(base + "/livez")
 			if err != nil {
 				log.Printf("keep-alive: %v", err)
 				continue

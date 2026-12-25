@@ -70,6 +70,13 @@ func main() {
 		}
 		httpx.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	}
+	// livez never touches the database. The keep-alive ping and the "wake the server" call use it, so they
+	// do not keep a scale-to-zero database (Neon, Prisma) awake 24 hours a day.
+	livez := func(w http.ResponseWriter, r *http.Request) {
+		httpx.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	}
+	r.Get("/livez", livez)
+	r.Get("/api/livez", livez)
 	r.Get("/health", health)
 	r.Get("/api/health", health) // reachable through the frontend's /api proxy, so the app can poll it while the server wakes up
 
