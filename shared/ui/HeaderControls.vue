@@ -2,18 +2,16 @@
 // Right side of every restaurant top bar: outlet picker, theme, sign out.
 // Uses the app's own auth store (each app provides src/stores/auth.js).
 import { ref } from 'vue'
-import { useRouter } from 'vue-router'
 import { useAuth } from '@/stores/auth'
 import { setTheme } from '../theme/palette.js'
 import Modal from './Modal.vue'
 
 const emit = defineEmits(['before-logout'])
 const auth = useAuth()
-const router = useRouter()
 
 function changeOutlet(e) {
   auth.setOutlet(e.target.value)
-  router.go(0) // reload so every screen shows the new outlet's data
+  location.reload() // reload so every screen shows the new outlet's data
 }
 const dark = ref(document.documentElement.dataset.theme === 'dark')
 function toggleTheme() {
@@ -26,7 +24,8 @@ async function logout() {
   confirmOut.value = false
   emit('before-logout') // e.g. the POS clears carts so the next person on a shared device starts clean
   await auth.logout()
-  router.replace('/login')
+  // full reload: the next person on a shared device starts with nothing of this session in memory
+  location.replace('/login')
 }
 </script>
 

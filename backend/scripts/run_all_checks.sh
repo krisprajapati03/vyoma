@@ -8,7 +8,9 @@ export PATH="/c/Program Files/Go/bin:$PATH"
 PORT=8090
 DB=pos_test
 export PGDB=$DB
-export JWT_SECRET="local-dev-secret-please-change-0123456789" APP_ENV=local HTTP_ADDR=":$PORT" API="http://localhost:$PORT"
+# throw-away secrets, new on every run (nothing fixed is kept in the code)
+rnd() { head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9'; }
+export SEED_PASSWORD="T$(rnd)" JWT_SECRET="$(rnd)$(rnd)" APP_ENV=local HTTP_ADDR=":$PORT" API="http://localhost:$PORT"
 export DATABASE_URL="postgres://pos:pos_local_pass@localhost:5433/$DB?sslmode=disable"
 # backend/.env may hold the real Neon URLs. Migrations use DATABASE_URL_UNPOOLED, so pin it to the test DB,
 # otherwise the test server would run migrations on the REAL database.
@@ -16,7 +18,7 @@ export DATABASE_URL_UNPOOLED="$DATABASE_URL"
 # the check scripts keep photos in the test database, never in the real Cloudinary account
 export CLOUDINARY_CLOUD_NAME= CLOUDINARY_API_KEY= CLOUDINARY_API_SECRET=
 # lead-capture route of the CRM check (the server and the script both read this)
-export MARKETING_SERVICE_TOKEN=test-marketing-token-1234567890
+export MARKETING_SERVICE_TOKEN="test-$(rnd)"
 
 go build -o bin/server.exe ./cmd/server || exit 1
 

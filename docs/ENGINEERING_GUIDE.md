@@ -7,14 +7,14 @@ backend/            Go API (module github.com/crew/online-pos/backend)
   cmd/server/         main.go + routes_<module>.go  (one register function per module)
   internal/           auth, catalog, staff, billing, httpx, hooks, ...  one package per module
   migrations/         NNNNNN_name.up.sql / .down.sql   (golang-migrate, applied on server start)
-apps/admin/         Admin app (owner + manager)        port 5174   login: app="admin"
-apps/pos/           POS PWA (cashier, waiter, kitchen)  port 5173   login: app="pos"
+apps/pos/           Restaurant app, all five roles      port 5173   login: app="web"
+                      (admin screens in src/admin/, staff screens in src/views/)
 apps/crm/           CRM app (our own sales/support team) port 5175  login: /api/crm/auth/login
 apps/qr/            Customer QR menu (public)           port 5176
 shared/             code shared by all apps: theme/palette.js, ui/*.vue, api/client.js, styles/base.css ...
 ```
 
-The apps are SEPARATE: separate code, separate login, separate session, separate deploy. They only share `shared/`.
+One restaurant app (the router picks screens from permissions). CRM and QR are SEPARATE. They only share `shared/`.
 
 ## Hard rules
 
@@ -25,7 +25,7 @@ The apps are SEPARATE: separate code, separate login, separate session, separate
 2. **Responsive + PWA**: every screen must work on a 390px phone and on desktop. No sideways page scroll.
    Buttons at least 40px tall. Use the existing building blocks: `.page`, `.card`, `.list`, `.list-row`, `.btn`,
    `.input`, `.field`, `.form-grid`, `.badge`, `.chip`, `Modal.vue` (bottom sheet on phones), `ConfirmModal.vue`.
-   Read `shared/styles/base.css` and one or two existing views (`apps/admin/src/views/ItemsView.vue`,
+   Read `shared/styles/base.css` and one or two existing views (`apps/pos/src/admin/views/ItemsView.vue`,
    `TablesView.vue`, `StaffView.vue`) and copy their style.
 3. **Money** is always integer **paise** (bigint). Convert only for display (`@shared/api/money`: `formatINR`,
    `toPaise`, `toRupees`). Quantities of stock use `numeric(14,3)`.
@@ -83,7 +83,7 @@ The apps are SEPARATE: separate code, separate login, separate session, separate
   ```
   docker exec pos_postgres psql -U pos -d postgres -c "CREATE DATABASE pos_<yourmodule>"
   export DATABASE_URL="postgres://pos:pos_local_pass@localhost:5433/pos_<yourmodule>?sslmode=disable"
-  export JWT_SECRET="local-dev-secret-please-change-0123456789" APP_ENV=local HTTP_ADDR=:<yourport>
+  export JWT_SECRET="<any 16+ characters>" SEED_PASSWORD="<10+ characters>" APP_ENV=local HTTP_ADDR=:<yourport>
   cd backend && go run ./cmd/seed && go run ./cmd/server        # migrations apply automatically
   ```
   (Go is at `C:\Program Files\Go\bin`; add it to PATH in Git Bash: `export PATH="/c/Program Files/Go/bin:$PATH"`.)
@@ -103,22 +103,16 @@ The apps are SEPARATE: separate code, separate login, separate session, separate
 
 ## Seed logins (after `go run ./cmd/seed`)
 
-| who | email | password | app |
-|---|---|---|---|
-| owner | owner@demo.local | Owner@12345 | admin |
-| manager | manager@demo.local | Manager@12345 | admin |
-| cashier | cashier@demo.local | Cashier@12345 | pos |
-| waiter | waiter@demo.local | Waiter@12345 | pos |
-| kitchen | kitchen@demo.local | Kitchen@12345 | pos |
-| CRM super admin | admin@crm.local | Admin@12345 | /api/crm/auth/login |
+Demo users come from `go run ./cmd/seed` (local database only): `owner@`, `manager@`, `cashier@`, `waiter@`,
+`kitchen@demo.local` and `admin@crm.local`, all with the password you put in `SEED_PASSWORD`.
 
-Login: `POST /api/auth/login {"email","password","app":"admin"|"pos"}` returns `access_token`. Send
+Login: `POST /api/auth/login {"email","password","app":"web"}` returns `access_token`. Send
 `Authorization: Bearer <token>` and `X-Outlet-ID: <outlet id>` (the id is in `GET /api/me` -> outlets[0].id).
 
 ## Frontend conventions
 
-- Admin app extension points (so modules never edit shared files): `apps/admin/src/modules/<module>.js` exports
-  `{ routes: [...], nav: [...] }`; views live in `apps/admin/src/views/<module>/`. Routes are children of the admin
+- Admin screens extension points (so modules never edit shared files): `apps/pos/src/admin/modules/<module>.js` exports
+  `{ routes: [...], nav: [...] }`; views live in `apps/pos/src/admin/views/<module>/`. Routes are children of the admin
   layout, paths have no `/admin` prefix. Menu entry: `{ to: '/stock', label: 'Stock', perm: 'inventory.manage', group: 'Back office' }`
   (groups: `Operations`, `Setup`, `Back office`, `Insights`).
 - Use `api()` from `@shared/api/client` (adds token + outlet header, refreshes the token), toast from

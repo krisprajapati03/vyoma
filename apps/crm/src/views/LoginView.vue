@@ -11,6 +11,6 @@ const points = ['Leads, onboarding and plans', 'Subscriptions and invoices', 'Su
 </script>
 
 <template>
-  <LoginPage app="CRM" audience="Sales, support and finance team" :tagline="tagline" :points="points" :login="auth.login"
+  <LoginPage app="CRM" audience="Sales, support and finance team" :tagline="tagline" :points="points" :login="auth.login" forgot="/forgot-password"
              @success="router.replace('/')" />
 </template>

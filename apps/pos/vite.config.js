@@ -6,5 +6,5 @@ export default appConfig({
   port: 5173,
   name: 'Vyoma POS',
   shortName: 'Vyoma POS',
-  description: 'Cashier, waiter and kitchen screens',
+  description: 'Billing, kitchen and back office for restaurants',
 })

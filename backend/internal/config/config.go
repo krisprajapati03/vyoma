@@ -26,6 +26,11 @@ type Config struct {
 	ClientIPSkip int
 	// MarketingToken: secret for POST /api/marketing/leads/capture (website / WhatsApp bot / ad forms). Min 16 chars; empty = route off.
 	MarketingToken string
+	// CRM "forgot password" email (see internal/auth/crm_reset.go)
+	BrevoAPIKey        string
+	MailFrom           string
+	CRMURL             string
+	CRMAdminResetEmail string
 }
 
 func get(key, def string) string {
@@ -54,6 +59,11 @@ func Load() (*Config, error) {
 		ClientIPHeader: get("CLIENT_IP_HEADER", ""),
 		ClientIPSkip:   getInt("CLIENT_IP_SKIP", 0),
 		MarketingToken: get("MARKETING_SERVICE_TOKEN", ""),
+
+		BrevoAPIKey:        get("BREVO_API_KEY", ""),
+		MailFrom:           get("MAIL_FROM", ""),
+		CRMURL:             get("CRM_URL", ""),
+		CRMAdminResetEmail: get("CRM_ADMIN_RESET_EMAIL", ""),
 	}
 	// Online (Render / Vercel) the API always sits behind proxies, so the caller's address is in X-Forwarded-For.
 	// Without this the lock would see the proxy's own address and let everybody in (or nobody).

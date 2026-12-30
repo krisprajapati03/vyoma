@@ -11,7 +11,7 @@ Without env vars the form answers "not configured yet" (by design).
 ## Go live (Vercel)
 1. Render (API): set `MARKETING_SERVICE_TOKEN` (16+ chars). Without it the capture route is off.
 2. Vercel -> New Project -> import this repo -> **Root Directory = `website`**, framework "Other".
-3. Vercel env vars: `MARKETING_SERVICE_TOKEN` (same value), `LEAD_API_URL` (e.g. https://galavpos.onrender.com).
+3. Vercel env vars: `MARKETING_SERVICE_TOKEN` (same value), `LEAD_API_URL` (your backend URL; required).
 4. Add your domain. Then replace `vyoma.in` in `robots.txt` and `sitemap.xml` with it.
 5. Fill `CONTACT` at the top of `script.js` (phone / WhatsApp / email) to show direct contact buttons.
 6. Submit a test lead and confirm it appears in CRM -> Leads.

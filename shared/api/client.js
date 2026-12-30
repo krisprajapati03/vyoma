@@ -1,5 +1,5 @@
 // Small fetch wrapper used by every app. Each app calls configureApi({ prefix }) once at start,
-// so the Admin, POS and CRM apps never share a session even when served from one domain.
+// so the restaurant app and the CRM never share a session even when served from one domain.
 let cfg = { prefix: 'app' }
 export function configureApi(c) { cfg = { ...cfg, ...c }; startKeepWarm() }
 
@@ -7,13 +7,14 @@ export function configureApi(c) { cfg = { ...cfg, ...c }; startKeepWarm() }
 // (the proxy gives up before the ~50s cold start ends). A direct GET to the Render URL does wake it, so:
 //  1. warm the server as soon as an app opens and every few minutes while it stays open,
 //  2. if a request still fails because the server is asleep, wake it, wait until it is healthy and retry.
-const API_ORIGIN = (import.meta.env?.VITE_API_ORIGIN || 'https://galavpos.onrender.com').replace(/\/$/, '')
+// The backend URL comes from the API_URL environment variable at build time (see shared/vite/appConfig.js).
+const API_ORIGIN = (typeof __API_ORIGIN__ === 'string' ? __API_ORIGIN__ : '').replace(/\/$/, '')
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const setWaking = (on) => window.dispatchEvent(new CustomEvent('server-waking', { detail: on }))
 
 // no-cors: we do not need to read the answer, only to reach the server. Skipped in local dev (vite proxies /api).
 export function warmUp() {
-  if (!import.meta.env?.PROD) return
+  if (!import.meta.env?.PROD || !API_ORIGIN) return
   fetch(API_ORIGIN + '/livez', { mode: 'no-cors', cache: 'no-store' }).catch(() => {})
 }
 

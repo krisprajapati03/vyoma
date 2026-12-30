@@ -1,7 +1,7 @@
 // Vercel serverless function: website form -> Vyoma CRM (POST /api/marketing/leads/capture).
 // The service token stays here on the server; the browser never sees it.
 
-const API = (process.env.LEAD_API_URL || 'https://galavpos.onrender.com').replace(/\/+$/, '');
+const API = (process.env.LEAD_API_URL || '').replace(/\/+$/, '');
 const TOKEN = process.env.MARKETING_SERVICE_TOKEN || '';
 
 const hits = new Map(); // tiny per-instance rate limit: 5 submits / 10 min / IP
@@ -19,7 +19,7 @@ const s = (v, n) => String(v ?? '').trim().replace(/\s+/g, ' ').slice(0, n);
 module.exports = async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'POST') return res.status(405).json({ error: 'method not allowed' });
-  if (!TOKEN) return res.status(503).json({ error: 'form is not configured yet' });
+  if (!TOKEN || !API) return res.status(503).json({ error: 'form is not configured yet' });
 
   const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'unknown';
   const b = typeof req.body === 'object' && req.body ? req.body : {};

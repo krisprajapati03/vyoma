@@ -15,6 +15,7 @@ import (
 	"github.com/crew/online-pos/backend/internal/crm"
 	"github.com/crew/online-pos/backend/internal/db"
 	"github.com/crew/online-pos/backend/internal/httpx"
+	"github.com/crew/online-pos/backend/internal/mail"
 	"github.com/crew/online-pos/backend/internal/notify"
 	"github.com/crew/online-pos/backend/internal/orders"
 	"github.com/crew/online-pos/backend/internal/realtime"
@@ -48,6 +49,10 @@ func main() {
 	tokens := auth.NewTokens(cfg.JWTSecret, cfg.AccessTTL)
 	ipAccess := auth.NewIPAccess(pool)
 	authH := auth.NewHandler(pool, tokens, cfg.RefreshTTL, ipAccess)
+	authH.Reset = auth.PasswordReset{CRMURL: cfg.CRMURL, AdminEmail: cfg.CRMAdminResetEmail, LogLink: cfg.Env == "local"}
+	if cfg.BrevoAPIKey != "" && cfg.MailFrom != "" {
+		authH.Reset.Send = mail.Brevo{APIKey: cfg.BrevoAPIKey, From: cfg.MailFrom}.Send
+	}
 	guard := auth.NewGuard(pool, tokens, ipAccess)
 	hub := realtime.NewHub()
 	notifier := notify.New(pool, hub)
@@ -94,6 +99,8 @@ func main() {
 
 			// ---- CRM staff auth
 			r.Post("/crm/auth/login", authH.CRMLogin)
+			r.Post("/crm/auth/forgot-password", authH.CRMForgotPassword)
+			r.Post("/crm/auth/reset-password", authH.CRMResetPassword)
 
 			// ---- public (customer QR menu)
 			registerPublic(r, d)

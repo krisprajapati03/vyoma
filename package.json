@@ -6,7 +6,6 @@
   ],
   "scripts": {
     "dev:pos": "npm run dev -w apps/pos",
-    "dev:admin": "npm run dev -w apps/admin",
     "dev:crm": "npm run dev -w apps/crm",
     "dev:qr": "npm run dev -w apps/qr",
     "build": "npm run build --workspaces --if-present"

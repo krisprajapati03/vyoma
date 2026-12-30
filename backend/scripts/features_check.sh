@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+: "${SEED_PASSWORD:?set it to the password used with cmd/seed, or run scripts/run_all_checks.sh}"
 # Checks sizes (variants) + add-ons, the role discount limit, loyalty points and the shared WhatsApp bill link.
 # Needs the API running and `go run ./cmd/seed` done.   Usage: bash scripts/features_check.sh
 B=${API:-http://localhost:8080}
@@ -7,8 +8,8 @@ J='Content-Type: application/json'
 OUT=.fc_out
 
 login() { curl -s -X POST $B/api/auth/login -H "$J" -d "{\"email\":\"$1\",\"password\":\"$2\",\"app\":\"$3\"}" | sed -E 's/.*"access_token":"([^"]+)".*/\1/'; }
-OWNER=$(login owner@demo.local Owner@12345 admin); MANAGER=$(login manager@demo.local Manager@12345 admin)
-CASHIER=$(login cashier@demo.local Cashier@12345 pos); WAITER=$(login waiter@demo.local Waiter@12345 pos)
+OWNER=$(login owner@demo.local $SEED_PASSWORD admin); MANAGER=$(login manager@demo.local $SEED_PASSWORD admin)
+CASHIER=$(login cashier@demo.local $SEED_PASSWORD pos); WAITER=$(login waiter@demo.local $SEED_PASSWORD pos)
 OUTLET=$(curl -s $B/api/me -H "Authorization: Bearer $OWNER" | sed -E 's/.*"outlets":\[\{"id":"([^"]+)".*/\1/')
 
 call() {

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+: "${SEED_PASSWORD:?set it to the password used with cmd/seed, or run scripts/run_all_checks.sh}"
 # Local smoke test for the CRM module: RBAC per CRM role, onboarding, subscriptions, billing, tickets, team.
 # Needs the API running with a seeded database (go run ./cmd/seed).
 # Usage: API=http://localhost:8084 bash scripts/crm_check.sh
@@ -34,7 +35,7 @@ denied()  { local label=$1; shift; call "$@"; if [ "$CODE" = 403 ]; then ok "$la
 check() { if [ "$2" = "$3" ]; then ok "$1"; else fail=$((fail+1)); echo "  FAIL  $1: wanted '$2' got '$3'"; fi; }
 
 echo "== sign in and create one CRM user per role =="
-ADMIN=$(login admin@crm.local Admin@12345)
+ADMIN=$(login admin@crm.local $SEED_PASSWORD)
 [ -n "$ADMIN" ] && [ "${ADMIN#eyJ}" != "$ADMIN" ] && ok "super admin signs in" || { bad "super admin sign in"; exit 1; }
 expect "no token refused" 401 "" GET /crm/access
 expect "garbage token refused" 401 "abc.def.ghi" GET /crm/access
@@ -238,8 +239,8 @@ has '"state":"ok"' && ok "trial tenant can use the POS" || bad "access state ok"
 has '"state":"trial_no_invoice"' && ok "billing says trial and no invoice yet" || bad "billing state"
 has '"key":"qr_ordering","label":"QR table ordering","on":false' && ok "Starter plan has QR ordering off" || bad "qr_ordering module off"
 has '"key":"inventory","label":"Inventory and stock","on":false' && ok "Starter plan has inventory off" || bad "inventory module off"
-has '"code":"cashier","name":"[^"]*","app":"POS app"' && ok "cashier signs in to the POS app" || bad "cashier app"
-has '"code":"manager","name":"[^"]*","app":"Admin app"' && ok "manager signs in to the Admin app" || bad "manager app"
+has '"code":"cashier","name":"[^"]*","app":"POS panel"' && ok "cashier gets the POS panel" || bad "cashier app"
+has '"code":"manager","name":"[^"]*","app":"Admin panel"' && ok "manager gets the Admin panel" || bad "manager app"
 has '"code":"inventory.manage","label":"[^"]*","blocked":true' && ok "inventory permission shown as blocked by the plan" || bad "blocked permission"
 expect "overview of unknown tenant" 404 $SALES GET /crm/brands/$Z/overview
 expect "finance may not open the overview" 403 $FINANCE GET /crm/brands/$BRAND/overview

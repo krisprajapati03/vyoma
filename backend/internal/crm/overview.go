@@ -184,11 +184,11 @@ func (h *Handler) BrandOverview(w http.ResponseWriter, r *http.Request) {
 			httpx.Fail(w, err)
 			return
 		}
-		ra.App = "POS app"
+		ra.App = "POS panel"
 		ra.Perms = []rolePerm{}
 		for _, c := range codes {
 			if c == "panel.admin" {
-				ra.App = "Admin app"
+				ra.App = "Admin panel"
 			}
 			if strings.HasPrefix(c, "panel.") || c == "table.view" {
 				continue

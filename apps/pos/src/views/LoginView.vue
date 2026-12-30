@@ -7,11 +7,11 @@ const auth = useAuth()
 const router = useRouter()
 const route = useRoute()
 
-const tagline = 'Billing, KOT and kitchen screens for restaurants in India'
-const points = ['GST bills with split payments', 'Table orders sent live to the kitchen', 'Works on phone, tablet and PC']
+const tagline = 'Run your whole restaurant from one place'
+const points = ['GST bills with split payments', 'Table orders sent live to the kitchen', 'Menu, staff, stock and reports']
 </script>
 
 <template>
-  <LoginPage app="POS" audience="Cashier, waiter and kitchen" :tagline="tagline" :points="points" :login="auth.login"
+  <LoginPage audience="Owner, manager, cashier, waiter and kitchen" :tagline="tagline" :points="points" :login="auth.login"
              @success="router.replace(route.query.next || '/')" />
 </template>

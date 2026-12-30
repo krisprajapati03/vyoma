@@ -19,6 +19,8 @@ const sharedDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 export function appConfig({ root, port, name, shortName, description = '' }) {
   return defineConfig({
     root,
+    // the browser needs the backend origin only to wake a sleeping server; API calls stay on /api
+    define: { __API_ORIGIN__: JSON.stringify(process.env.API_URL || '') },
     plugins: [
       vue(),
       VitePWA({

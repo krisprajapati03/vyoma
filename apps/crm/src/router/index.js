@@ -4,6 +4,8 @@ import { useAuth } from '@/stores/auth'
 // meta.perm = CRM permission needed to open the page (the server enforces the same rule)
 const routes = [
   { path: '/login', name: 'login', component: () => import('@/views/LoginView.vue'), meta: { public: true } },
+  { path: '/forgot-password', component: () => import('@/views/ForgotPasswordView.vue'), meta: { open: true } },
+  { path: '/reset-password', component: () => import('@/views/ResetPasswordView.vue'), meta: { open: true } },
   {
     path: '/',
     component: () => import('@/layouts/CrmLayout.vue'),
@@ -32,6 +34,7 @@ const router = createRouter({ history: createWebHistory(), routes })
 
 router.beforeEach(async (to) => {
   const auth = useAuth()
+  if (to.meta.open) return // password pages work signed in or out
   if (to.meta.public) return auth.isLoggedIn ? '/' : undefined
   if (!auth.isLoggedIn) return { name: 'login' }
   await auth.ensureMe()
