@@ -75,7 +75,7 @@ the grams. The line amount is stored in `order_items.unit_price` (quantity stays
 ## Deploy on Vercel
 
 One Vercel project each for `apps/pos` (restaurant app), `apps/crm` and `apps/qr` (set as *Root Directory*). The backend
-URL is not in the code: each project reads it from its environment variables, through `vercel.mjs`. Redeploy after
+URL is not in the code: each project reads it from its environment variables, at build time (`shared/vite/vercel-output.mjs`). Redeploy after
 changing a variable.
 
 | Project | Variable | Value |
