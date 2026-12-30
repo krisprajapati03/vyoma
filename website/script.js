@@ -54,6 +54,11 @@
     return ok;
   }
 
+  function showError(msg) {
+    status.className = 'status bad';
+    status.textContent = msg || 'Abhi form submit nahi ho paya, kripya humein call karein.';
+  }
+
   form.addEventListener('submit', function (e) {
     e.preventDefault();
     status.className = 'status'; status.textContent = '';
@@ -73,12 +78,10 @@
       .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { ok: r.ok, d: d }; }); })
       .then(function (res) {
         if (res.ok) { box.classList.add('sent'); box.scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
-        throw new Error(res.d.error || 'Something went wrong. Please try again.');
+        showError(res.d.error);
       })
-      .catch(function (err) {
-        status.className = 'status bad';
-        status.textContent = err.message === 'Failed to fetch' ? 'No internet. Please try again.' : err.message;
-      })
+      // network errors read differently in every browser, so never print them
+      .catch(function () { showError(); })
       .then(function () { btn.disabled = false; btn.textContent = 'Request free demo'; });
   });
 })();

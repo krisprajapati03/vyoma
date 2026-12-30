@@ -6,7 +6,7 @@ The leads show up in CRM -> Leads, and in Reports by source / campaign.
 
 ## Run locally
     npx vercel dev          # serves the page and /api/lead
-Without env vars the form answers "not configured yet" (by design).
+Without env vars the form shows a "please call us" message; the missing name is in the server log (`[lead] ...`).
 
 ## Go live (Vercel)
 1. Render (API): set `MARKETING_SERVICE_TOKEN` (16+ chars). Without it the capture route is off.
