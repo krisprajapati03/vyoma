@@ -12,10 +12,12 @@ import StaffTab from './StaffTab.vue'
 import ShiftsTab from './ShiftsTab.vue'
 import DiscountsTab from './DiscountsTab.vue'
 import ProfitTab from './ProfitTab.vue'
-import { presetRange, matchPreset, isDate, daysBetween, todayIST } from './reportUtil'
+import { presetRange, matchPreset, isDate, daysBetween, todayIST, downloadExportZip } from './reportUtil'
+import { useToast } from '@shared/stores/toast'
 
 const route = useRoute()
 const router = useRouter()
+const toast = useToast()
 
 const tabs = [
   { key: 'summary', label: 'Sales', comp: SummaryTab },
@@ -69,6 +71,12 @@ function applyCustom() {
   range.value = { from, to }
 }
 const maxDate = todayIST()
+
+const exporting = ref(false)
+async function exportAll() {
+  exporting.value = true
+  try { await downloadExportZip(range.value.from, range.value.to) } catch (e) { toast.error(e.message) } finally { exporting.value = false }
+}
 </script>
 
 <template>
@@ -76,8 +84,12 @@ const maxDate = todayIST()
     <div class="page-head"><h1>Reports</h1></div>
 
     <div class="card pad stack">
-      <div class="chips" role="group" aria-label="Date range">
-        <button v-for="p in presets" :key="p.key" class="chip" :class="{ on: preset === p.key }" @click="pick(p.key)">{{ p.label }}</button>
+      <div class="row wrap">
+        <div class="chips" role="group" aria-label="Date range">
+          <button v-for="p in presets" :key="p.key" class="chip" :class="{ on: preset === p.key }" @click="pick(p.key)">{{ p.label }}</button>
+        </div>
+        <span class="spacer" />
+        <button class="btn btn-outline btn-sm" :disabled="exporting" @click="exportAll">{{ exporting ? 'Preparing...' : 'Export all (ZIP)' }}</button>
       </div>
       <form v-if="preset === 'custom'" class="custom" @submit.prevent="applyCustom">
         <label class="field"><span class="label">From</span><input class="input" type="date" v-model="custom.from" :max="maxDate" required /></label>

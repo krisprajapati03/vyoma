@@ -23,4 +23,5 @@ func registerReports(r chi.Router, d *Deps) {
 	v.Get("/reports/shifts", h.Shifts)
 	v.Get("/reports/discounts", h.Discounts)
 	v.Get("/reports/profit", h.Profit)
+	v.Get("/reports/export", h.ExportAll)
 }

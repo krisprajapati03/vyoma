@@ -57,9 +57,9 @@ async function rawGet(url) {
   return fetch(url, { headers })
 }
 
-// Download a report as CSV. Goes through fetch + blob because the API needs the Authorization header.
-export async function downloadCsv(path, params) {
-  const url = '/api' + path + '?' + new URLSearchParams({ ...params, format: 'csv' }).toString()
+// Fetch url (with auth headers) and save the response as a file. Goes through fetch + blob
+// because the API needs the Authorization header (a plain <a href> can't send one).
+async function downloadFrom(url, fallbackName) {
   let res
   try { res = await rawGet(url) } catch { throw new Error('No internet connection. Please check your network.') }
   if (res.status === 401) { // token expired: api() refreshes it, then try once more
@@ -70,7 +70,7 @@ export async function downloadCsv(path, params) {
     throw new Error(j.error || `Download failed (${res.status})`)
   }
   const cd = res.headers.get('Content-Disposition') || ''
-  const name = (/filename="?([^";]+)"?/.exec(cd) || [])[1] || 'report.csv'
+  const name = (/filename="?([^";]+)"?/.exec(cd) || [])[1] || fallbackName
   const blob = await res.blob()
   const href = URL.createObjectURL(blob)
   const a = document.createElement('a')
@@ -80,4 +80,16 @@ export async function downloadCsv(path, params) {
   a.click()
   a.remove()
   setTimeout(() => URL.revokeObjectURL(href), 2000)
+}
+
+// Download one report as CSV.
+export async function downloadCsv(path, params) {
+  const url = '/api' + path + '?' + new URLSearchParams({ ...params, format: 'csv' }).toString()
+  await downloadFrom(url, 'report.csv')
+}
+
+// Download every report tab for this range, bundled as one zip.
+export async function downloadExportZip(from, to) {
+  const url = '/api/reports/export?' + new URLSearchParams({ from, to }).toString()
+  await downloadFrom(url, 'sales-export.zip')
 }
