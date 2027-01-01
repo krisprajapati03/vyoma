@@ -17,6 +17,9 @@ import (
 	"github.com/crew/online-pos/backend/internal/httpx"
 	"github.com/crew/online-pos/backend/internal/notify"
 	"github.com/crew/online-pos/backend/internal/orders"
+	"github.com/crew/online-pos/backend/internal/push"
+	"github.com/crew/online-pos/backend/internal/qr"
+	"github.com/crew/online-pos/backend/internal/razorpay"
 	"github.com/crew/online-pos/backend/internal/realtime"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -51,7 +54,15 @@ func main() {
 	guard := auth.NewGuard(pool, tokens, ipAccess)
 	hub := realtime.NewHub()
 	notifier := notify.New(pool, hub)
-	d := &Deps{DB: pool, Cfg: cfg, Tokens: tokens, Guard: guard, Auth: authH, IP: ipAccess, Hub: hub, Notifier: notifier, Orders: orders.New(pool, notifier)}
+	pusher, err := push.New(ctx, pool, cfg.PushContact)
+	if err != nil {
+		log.Fatalf("push: %v", err)
+	}
+	notifier.Push = pusher
+	vault := razorpay.NewVault(cfg.JWTSecret)
+	ordersH := orders.New(pool, notifier)
+	d := &Deps{DB: pool, Cfg: cfg, Tokens: tokens, Guard: guard, Auth: authH, IP: ipAccess, Hub: hub, Notifier: notifier, Orders: ordersH,
+		Push: pusher, Vault: vault, QR: qr.New(pool, ordersH, notifier, vault, cfg.RazorpayURL)}
 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID, auth.ClientIPMiddleware(cfg.ClientIPHeader, cfg.ClientIPSkip), middleware.Recoverer)
@@ -125,6 +136,7 @@ func main() {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	go keepAlive(ctx)
+	go d.QR.RunPayments(ctx)           // finds payments of guests who closed the page right after paying
 	go crm.New(pool).RunLifecycle(ctx) // lead stages follow each restaurant's subscription (trial ended, not renewed...)
 	go func() {
 		log.Printf("API listening on %s (%s)", cfg.HTTPAddr, cfg.Env)

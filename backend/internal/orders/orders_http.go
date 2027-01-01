@@ -301,7 +301,9 @@ func freeTableIfIdle(r *http.Request, tx pgx.Tx, tableID *string) error {
 	}
 	_, err := tx.Exec(r.Context(), `
 		UPDATE catalog.dining_tables SET status='free' WHERE id=$1::bigint AND status <> 'blocked'
-		  AND NOT EXISTS (SELECT 1 FROM pos.orders WHERE table_id=dining_tables.id AND status IN ('open','billed'))`, *tableID)
+		  AND NOT EXISTS (SELECT 1 FROM pos.orders WHERE table_id=dining_tables.id AND status IN ('open','billed'))
+		  AND NOT EXISTS (SELECT 1 FROM pos.orders o JOIN pos.kots k ON k.order_id=o.id WHERE o.table_id=dining_tables.id AND o.status='paid'
+		                  AND o.source='qr' AND k.status IN ('new','preparing','ready'))`, *tableID) // a paid QR order is still being cooked
 	return err
 }
 

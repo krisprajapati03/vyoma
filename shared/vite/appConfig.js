@@ -4,9 +4,20 @@ import vue from '@vitejs/plugin-vue'
 import { VitePWA } from 'vite-plugin-pwa'
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
+import { readFileSync } from 'node:fs'
 import { palette } from '../theme/palette.js'
 
 const sharedDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+
+// Serves shared/vite/push-sw.js (phone notifications) at /push-sw.js, in dev and in the build.
+const pushWorker = () => {
+  const code = () => readFileSync(resolve(sharedDir, 'vite/push-sw.js'), 'utf8')
+  return {
+    name: 'push-worker',
+    configureServer(s) { s.middlewares.use('/push-sw.js', (_, res) => { res.setHeader('Content-Type', 'text/javascript'); res.end(code()) }) },
+    generateBundle() { this.emitFile({ type: 'asset', fileName: 'push-sw.js', source: code() }) },
+  }
+}
 
 /**
  * @param {object} o
@@ -15,12 +26,14 @@ const sharedDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
  * @param {string} o.name       full app name shown when installed
  * @param {string} o.shortName  short name under the icon
  * @param {string} [o.description]
+ * @param {boolean} [o.push]    the app shows phone notifications (Web Push)
  */
-export function appConfig({ root, port, name, shortName, description = '' }) {
+export function appConfig({ root, port, name, shortName, description = '', push = false }) {
   return defineConfig({
     root,
     plugins: [
       vue(),
+      push && pushWorker(),
       VitePWA({
         registerType: 'autoUpdate',
         includeAssets: ['icons/apple-touch-icon.png'],
@@ -37,6 +50,7 @@ export function appConfig({ root, port, name, shortName, description = '' }) {
         },
         workbox: {
           // The app shell is cached, but data is ALWAYS live: API calls are never cached.
+          ...(push ? { importScripts: ['/push-sw.js'], globIgnores: ['push-sw.js'] } : {}),
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/api\//],
           globPatterns: ['**/*.{js,css,html,png,svg,woff2}'],

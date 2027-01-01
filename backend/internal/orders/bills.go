@@ -4,13 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/crew/online-pos/backend/internal/billing"
-	"github.com/crew/online-pos/backend/internal/hooks"
 	"github.com/crew/online-pos/backend/internal/httpx"
 	"github.com/crew/online-pos/backend/internal/loyalty"
 	"github.com/jackc/pgx/v5"
@@ -453,26 +451,16 @@ func (h *Handler) Pay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// the QR session ends with the payment: an old QR photo becomes useless
-	if tableID != nil {
+	// (with pay-first QR the guests already paid their own orders and still follow them, so they stay signed in)
+	var payFirst bool
+	_ = tx.QueryRow(r.Context(), `SELECT qr_pay_first FROM core.outlets WHERE id=$1::bigint`, outlet).Scan(&payFirst)
+	if tableID != nil && !payFirst {
 		_, _ = tx.Exec(r.Context(), `UPDATE qr.device_sessions SET status='revoked' WHERE session_id IN (SELECT id FROM qr.table_sessions WHERE table_id=$1::bigint AND status IN ('pending','active'))`, *tableID)
 		_, _ = tx.Exec(r.Context(), `UPDATE qr.table_sessions SET status='closed', closed_at=now() WHERE table_id=$1::bigint AND status IN ('pending','active')`, *tableID)
 	}
-	// other modules (stock deduction ...). A failing hook must never block taking money, so each one runs in a savepoint.
-	for _, hook := range hooks.AfterPaid {
-		sp, err := tx.Begin(r.Context())
-		if err != nil {
-			httpx.Fail(w, err)
-			return
-		}
-		if err := hook(r.Context(), sp, oid); err != nil {
-			log.Printf("after-paid hook failed for order %s: %v", oid, err)
-			_ = sp.Rollback(r.Context())
-			continue
-		}
-		if err := sp.Commit(r.Context()); err != nil {
-			httpx.Fail(w, err)
-			return
-		}
+	if err := runAfterPaid(r.Context(), tx, oid); err != nil {
+		httpx.Fail(w, err)
+		return
 	}
 	audit(r.Context(), tx, c.BrandID, outlet, c.Subject, "bill.paid", "bill", bid, map[string]any{"total": res.GrandTotal, "parts": len(in.Payments)})
 	if err := tx.Commit(r.Context()); err != nil {

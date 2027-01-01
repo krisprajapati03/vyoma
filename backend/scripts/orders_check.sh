@@ -36,7 +36,7 @@ call $OWNER GET /tables
 T1=$(node -e "const t=JSON.parse(require('fs').readFileSync('.oc_out','utf8'));const x=t.filter(a=>a.name.startsWith('OT'));console.log(x[0].id+' '+x[1].id+' '+x[2].id+' '+x[0].qr_token)")
 TA=$(echo $T1 | cut -d' ' -f1); TB=$(echo $T1 | cut -d' ' -f2); TC=$(echo $T1 | cut -d' ' -f3); QRT=$(echo $T1 | cut -d' ' -f4)
 call $OWNER GET /outlet
-BODY=$(node -e "const o=JSON.parse(require('fs').readFileSync('.oc_out','utf8'));o.qr_enabled=true;o.qr_auto_accept=false;o.upi_id='democafe@okbank';console.log(JSON.stringify(o))")
+BODY=$(node -e "const o=JSON.parse(require('fs').readFileSync('.oc_out','utf8'));o.qr_enabled=true;o.qr_auto_accept=false;o.qr_pay_first=false;o.upi_id='democafe@okbank';console.log(JSON.stringify(o))")
 expect "owner enables QR ordering + UPI" 204 $OWNER PUT /outlet "$BODY"
 
 echo "== waiter takes an order: table first =="

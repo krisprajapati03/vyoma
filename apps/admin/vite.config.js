@@ -7,4 +7,5 @@ export default appConfig({
   name: 'Vyoma Admin',
   shortName: 'Vyoma Admin',
   description: 'Restaurant setup, staff, reports and back office',
+  push: true,
 })

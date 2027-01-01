@@ -6,6 +6,9 @@
 //     session, never from the request, so nobody can order for another table;
 //  4. more guests join with the 4-digit table PIN (wrong PINs are rate-limited);
 //  5. orders wait for staff approval (unless the outlet turns auto-accept on) and are size/rate limited.
+//
+// With outlets.qr_pay_first (checkout.go) the PAYMENT replaces 2, 4 and 5: nothing reaches the kitchen before the money
+// is confirmed by the gateway or a cashier, and every phone sees only its own orders.
 package qr
 
 import (
@@ -24,6 +27,7 @@ import (
 	"github.com/crew/online-pos/backend/internal/httpx"
 	"github.com/crew/online-pos/backend/internal/notify"
 	"github.com/crew/online-pos/backend/internal/orders"
+	"github.com/crew/online-pos/backend/internal/razorpay"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -39,10 +43,12 @@ type Handler struct {
 	Orders  *orders.Handler
 	N       *notify.Notifier
 	limiter *limiter
+	vault   *razorpay.Vault
+	rzpURL  string
 }
 
-func New(db *pgxpool.Pool, o *orders.Handler, n *notify.Notifier) *Handler {
-	return &Handler{DB: db, Orders: o, N: n, limiter: newLimiter()}
+func New(db *pgxpool.Pool, o *orders.Handler, n *notify.Notifier, v *razorpay.Vault, razorpayURL string) *Handler {
+	return &Handler{DB: db, Orders: o, N: n, limiter: newLimiter(), vault: v, rzpURL: razorpayURL}
 }
 
 // ---------------- tiny in-memory rate limiter (per process) ----------------
@@ -123,7 +129,8 @@ func randomPIN() string {
 type tableInfo struct {
 	TableID, TableName, OutletID, BrandID, OutletName string
 	QREnabled, AutoAccept, ShowFoodType               bool
-	UPIID, TaxMode, PriceMode                         string
+	UPIID, TaxMode, PriceMode, Accent                 string
+	PayFirst                                          bool
 }
 
 func (h *Handler) tableByToken(r *http.Request, token string) (*tableInfo, error) {
@@ -133,10 +140,10 @@ func (h *Handler) tableByToken(r *http.Request, token string) (*tableInfo, error
 	t := &tableInfo{}
 	err := h.DB.QueryRow(r.Context(), `
 		SELECT t.id::text, t.name, o.id::text, o.brand_id::text, o.name, o.qr_enabled, o.qr_auto_accept,
-		       COALESCE(o.upi_id,''), o.tax_mode, o.price_mode, b.show_food_type
+		       COALESCE(o.upi_id,''), o.tax_mode, o.price_mode, b.show_food_type, o.qr_accent, o.qr_pay_first
 		FROM catalog.dining_tables t JOIN core.outlets o ON o.id=t.outlet_id JOIN core.brands b ON b.id=o.brand_id
 		WHERE t.qr_token=$1 AND t.is_active AND o.status IN ('trial','active')`, token).
-		Scan(&t.TableID, &t.TableName, &t.OutletID, &t.BrandID, &t.OutletName, &t.QREnabled, &t.AutoAccept, &t.UPIID, &t.TaxMode, &t.PriceMode, &t.ShowFoodType)
+		Scan(&t.TableID, &t.TableName, &t.OutletID, &t.BrandID, &t.OutletName, &t.QREnabled, &t.AutoAccept, &t.UPIID, &t.TaxMode, &t.PriceMode, &t.ShowFoodType, &t.Accent, &t.PayFirst)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, orders.UserErr(404, "this QR code is not valid")
 	}
@@ -281,7 +288,7 @@ func (h *Handler) setCookie(w http.ResponseWriter, r *http.Request, token string
 
 func (h *Handler) Info(w http.ResponseWriter, r *http.Request) {
 	noStore(w)
-	if !h.limiter.allow("info:"+ip(r), 90, time.Minute) {
+	if !h.limiter.allow("info:"+ip(r), 300, time.Minute) {
 		httpx.Error(w, http.StatusTooManyRequests, "too many requests, please wait a moment")
 		return
 	}
@@ -291,12 +298,16 @@ func (h *Handler) Info(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := map[string]any{"outlet": t.OutletName, "table": t.TableName, "ordering_enabled": t.QREnabled,
-		"taxes_extra": t.TaxMode == "regular_gst" && t.PriceMode == "exclusive", "show_food_type": t.ShowFoodType}
+		"taxes_extra": t.TaxMode == "regular_gst" && t.PriceMode == "exclusive", "show_food_type": t.ShowFoodType,
+		"accent": t.Accent, "pay_first": t.PayFirst}
 	if t.QREnabled {
 		cats, items, groups, err := h.menu(r, t.BrandID, t.OutletID)
 		if err != nil {
 			httpx.Fail(w, err)
 			return
+		}
+		if h.N.Push != nil {
+			resp["push_key"] = h.N.Push.PublicKey
 		}
 		resp["categories"], resp["items"], resp["modifier_groups"] = cats, items, groups
 	}
@@ -354,6 +365,14 @@ func (h *Handler) Join(w http.ResponseWriter, r *http.Request) {
 	}
 	_, _ = tx.Exec(r.Context(), `UPDATE qr.table_sessions SET status='closed', closed_at=now() WHERE table_id=$1::bigint AND status IN ('pending','active') AND expires_at < now()`, t.TableID)
 
+	if t.PayFirst {
+		// no approval and no PIN: the phone can only look at the menu and pay, and sees only its own orders
+		if _, err := tx.Exec(r.Context(), `UPDATE qr.table_sessions SET status='active' WHERE table_id=$1::bigint AND status='pending'`, t.TableID); err != nil {
+			httpx.Fail(w, err)
+			return
+		}
+	}
+
 	var sessionID, sessStatus, pin string
 	err = tx.QueryRow(r.Context(), `SELECT id::text, status, table_pin FROM qr.table_sessions WHERE table_id=$1::bigint AND status IN ('pending','active')`, t.TableID).
 		Scan(&sessionID, &sessStatus, &pin)
@@ -370,12 +389,21 @@ func (h *Handler) Join(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		isOwner, sessStatus = true, "pending"
+		if t.PayFirst {
+			if _, err := tx.Exec(r.Context(), `UPDATE qr.table_sessions SET status='active' WHERE id=$1::bigint`, sessionID); err != nil {
+				httpx.Fail(w, err)
+				return
+			}
+			devStatus, sessStatus = "active", "active"
+		}
 	case err != nil:
 		httpx.Fail(w, err)
 		return
 	case sessStatus == "pending":
 		httpx.Error(w, http.StatusConflict, "this table is waiting for staff to approve the first guest. Please ask your waiter")
 		return
+	case t.PayFirst:
+		devStatus = "active"
 	default: // active session: more friends join with the table PIN
 		key := "pin:" + sessionID + ":" + ip(r)
 		if h.limiter.count(key, 10*time.Minute) >= 5 {
@@ -406,7 +434,7 @@ func (h *Handler) Join(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.setCookie(w, r, token)
-	if isOwner {
+	if isOwner && !t.PayFirst {
 		name := in.GuestName
 		if name == "" {
 			name = "A guest"
@@ -422,7 +450,12 @@ func (h *Handler) Join(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) State(w http.ResponseWriter, r *http.Request) {
 	noStore(w)
-	if !h.limiter.allow("state:"+ip(r), 120, time.Minute) {
+	// guests on the restaurant Wi-Fi all share one IP address, so each phone has its own limit and the shared one is wide
+	phone := ""
+	if ck, err := r.Cookie(cookieName); err == nil {
+		phone = auth.HashToken(ck.Value)
+	}
+	if !h.limiter.allow("state:"+phone+ip(r), 60, time.Minute) || !h.limiter.allow("stateip:"+ip(r), 3000, time.Minute) {
 		httpx.Error(w, http.StatusTooManyRequests, "too many requests")
 		return
 	}
@@ -436,9 +469,15 @@ func (h *Handler) State(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var outlet, table, upi string
-	_ = h.DB.QueryRow(r.Context(), `SELECT o.name, t.name, COALESCE(o.upi_id,'') FROM catalog.dining_tables t JOIN core.outlets o ON o.id=t.outlet_id WHERE t.id=$1::bigint`, d.TableID).Scan(&outlet, &table, &upi)
+	var payFirst bool
+	_ = h.DB.QueryRow(r.Context(), `SELECT o.name, t.name, COALESCE(o.upi_id,''), o.qr_pay_first FROM catalog.dining_tables t JOIN core.outlets o ON o.id=t.outlet_id WHERE t.id=$1::bigint`, d.TableID).Scan(&outlet, &table, &upi, &payFirst)
 	resp := map[string]any{"state": d.SessStatus, "device": d.Status, "is_owner": d.IsOwner, "outlet": outlet, "table": table}
-	if d.SessStatus == "active" && d.Status == "active" {
+	if payFirst && d.SessStatus == "active" && d.Status == "active" {
+		if err := h.paidState(r, d, resp); err != nil {
+			httpx.Fail(w, err)
+			return
+		}
+	} else if d.SessStatus == "active" && d.Status == "active" {
 		if d.IsOwner {
 			resp["table_pin"] = d.Pin // the first guest shares this with friends
 		}
@@ -455,6 +494,9 @@ func (h *Handler) State(w http.ResponseWriter, r *http.Request) {
 				Qty    int    `json:"qty"`
 				Status string `json:"status"`
 				Weight *int   `json:"weight_g,omitempty"`
+
+				Variant string           `json:"variant_name,omitempty"`
+				Mods    []orders.ModView `json:"modifiers,omitempty"`
 			}
 			type gk struct {
 				No     int    `json:"no"`
@@ -468,7 +510,7 @@ func (h *Handler) State(w http.ResponseWriter, r *http.Request) {
 				}
 				g := gk{No: k.No, Status: k.Status}
 				for _, it := range k.Items {
-					g.Items = append(g.Items, gi{Name: it.Name, Qty: it.Qty, Status: it.Status, Weight: it.WeightG})
+					g.Items = append(g.Items, gi{Name: it.Name, Qty: it.Qty, Status: it.Status, Weight: it.WeightG, Variant: it.VariantName, Mods: it.Modifiers})
 				}
 				kots = append(kots, g)
 			}
@@ -516,25 +558,18 @@ func (h *Handler) PlaceOrder(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusTooManyRequests, "slow down a little")
 		return
 	}
-	if len(in.Items) == 0 || len(in.Items) > 20 {
-		httpx.Error(w, http.StatusBadRequest, "choose between 1 and 20 different items")
+	if err := checkCart(in.Items); err != nil {
+		h.fail(w, err)
 		return
 	}
-	for i := range in.Items {
-		if in.Items[i].Qty < 1 || in.Items[i].Qty > 10 {
-			httpx.Error(w, http.StatusBadRequest, "you can order up to 10 of one item at a time")
-			return
-		}
-		in.Items[i].Note = strings.TrimSpace(in.Items[i].Note)
-		if len(in.Items[i].Note) > 120 {
-			httpx.Error(w, http.StatusBadRequest, "note is too long")
-			return
-		}
-	}
 
-	var autoAccept bool
-	if err := h.DB.QueryRow(r.Context(), `SELECT qr_auto_accept AND qr_enabled FROM core.outlets WHERE id=$1::bigint`, d.OutletID).Scan(&autoAccept); err != nil {
+	var autoAccept, payFirst bool
+	if err := h.DB.QueryRow(r.Context(), `SELECT qr_auto_accept AND qr_enabled, qr_pay_first FROM core.outlets WHERE id=$1::bigint`, d.OutletID).Scan(&autoAccept, &payFirst); err != nil {
 		httpx.Fail(w, err)
+		return
+	}
+	if payFirst {
+		httpx.Error(w, http.StatusConflict, "please pay first. Reload this page to see the payment options")
 		return
 	}
 	status := "pending_approval"
@@ -628,6 +663,8 @@ type sessionRow struct {
 
 // Sessions lists guests waiting for approval and the live QR tables (with the PIN to tell more friends).
 func (h *Handler) Sessions(w http.ResponseWriter, r *http.Request) {
+	var payFirst bool
+	_ = h.DB.QueryRow(r.Context(), `SELECT qr_pay_first FROM core.outlets WHERE id=$1::bigint`, auth.OutletID(r.Context())).Scan(&payFirst)
 	rows, err := h.DB.Query(r.Context(), `
 		SELECT s.id::text, s.table_id::text, t.name, s.status, COALESCE(s.guest_name,''), s.table_pin,
 		       (SELECT count(*) FROM qr.device_sessions d WHERE d.session_id=s.id AND d.status='active'), s.opened_at
@@ -645,8 +682,8 @@ func (h *Handler) Sessions(w http.ResponseWriter, r *http.Request) {
 			httpx.Fail(w, err)
 			return
 		}
-		if s.Status == "pending" {
-			s.Pin = "" // shown only after approval
+		if s.Status == "pending" || payFirst {
+			s.Pin = "" // shown only after approval; not used when every phone pays for itself
 		}
 		out = append(out, s)
 	}
@@ -733,6 +770,8 @@ func (h *Handler) Close(w http.ResponseWriter, r *http.Request) {
 	_, _ = h.DB.Exec(r.Context(), `UPDATE qr.device_sessions SET status='revoked' WHERE session_id=$1::bigint`, id)
 	_, _ = h.DB.Exec(r.Context(), `UPDATE catalog.dining_tables SET status='free' WHERE id=$1::bigint AND status='occupied'
 		AND NOT EXISTS (SELECT 1 FROM pos.orders WHERE table_id=dining_tables.id AND status IN ('open','billed'))`, tableID)
+	_, _ = h.DB.Exec(r.Context(), `UPDATE qr.checkouts c SET status='cancelled' FROM qr.device_sessions d
+		WHERE d.id=c.device_session_id AND d.session_id=$1::bigint AND c.status='pending'`, id)
 	h.N.Event(outlet, []string{"cashier", "waiter"}, "table.updated", map[string]any{"table_id": tableID})
 	h.N.Event(outlet, []string{"cashier", "waiter"}, "qr.updated", map[string]any{"session_id": id})
 	w.WriteHeader(http.StatusNoContent)

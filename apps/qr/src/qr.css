@@ -1,0 +1,44 @@
+/* QR menu only: page canvas, buttons and the look of the shared pop-ups. Loaded after shared/styles/base.css.
+   No color codes here: use var(--c-*) from shared/theme/palette.js. Overrides start with #app so other apps are never touched. */
+
+:root {
+  --qr-ease: cubic-bezier(.2, .8, .2, 1);
+  /* soft surfaces made from the restaurant's own colour (shared/theme/palette.js: applyAccent) */
+  --qr-rail: color-mix(in srgb, var(--c-primary) 2.5%, var(--c-bg));
+  --qr-tint: color-mix(in srgb, var(--c-primary) 10%, var(--c-surface));
+}
+body { background: var(--c-surface); font-size: 15px; line-height: 1.45; }
+#app { font-variant-numeric: tabular-nums; }
+#app :focus-visible { outline: 2px solid var(--c-accent-ink, var(--c-primary)); outline-offset: 2px; }
+#app input:focus-visible { outline: none; }
+
+#app .btn { min-height: 48px; padding: 10px 20px; border-radius: 12px; letter-spacing: -.1px; transition: background .15s, border-color .15s, opacity .15s, transform .15s var(--qr-ease); }
+#app .btn:active:not(:disabled) { transform: scale(.98); }
+#app .btn-lg { min-height: 52px; font-size: 16px; }
+#app .btn-sm { min-height: 40px; padding: 6px 12px; font-size: 14px; }
+#app .input { min-height: 52px; padding: 10px 16px; border-radius: 12px; }
+
+/* pop-up sheets (shared Modal) */
+#app .overlay { animation: qr-fade .18s ease-out; }
+#app .overlay .sheet { border: 0; border-radius: 20px; animation: qr-sheet .28s var(--qr-ease); }
+#app .sheet .head { padding: 18px 12px 10px 20px; border-bottom: 0; }
+#app .sheet .head h2 { font-size: 20px; font-weight: 700; letter-spacing: -.4px; line-height: 1.2; }
+#app .sheet .head .btn { width: 40px; padding: 0; flex-shrink: 0; }
+#app .sheet .body { padding: 6px 20px 20px; }
+#app .sheet .foot { padding: 14px 20px calc(14px + env(safe-area-inset-bottom)); }
+/* size / add-on rows (shared ItemOptions) */
+#app .sheet .opt { min-height: 52px; padding: 12px 16px; border-radius: 12px; border-color: var(--c-border); }
+#app .sheet .opt.on { background: var(--qr-tint); color: var(--c-text); border-color: var(--c-active); box-shadow: inset 0 0 0 1px var(--c-active); }
+#app .sheet .opt.on .muted { opacity: 1; color: var(--c-text-muted); }
+
+/* messages sit above the floating cart button */
+#app .toasts { bottom: calc(88px + env(safe-area-inset-bottom)); }
+
+@media (max-width: 640px) {
+  #app .overlay .sheet { border-radius: 24px 24px 0 0; }
+}
+@keyframes qr-fade { from { opacity: 0; } }
+@keyframes qr-sheet { from { transform: translateY(32px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  #app *, #app *::before, #app *::after { animation: none !important; transition: none !important; }
+}

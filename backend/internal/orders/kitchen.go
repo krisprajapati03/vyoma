@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/crew/online-pos/backend/internal/httpx"
+	"github.com/crew/online-pos/backend/internal/push"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -19,6 +20,7 @@ type Ticket struct {
 	Label     string     `json:"label"`
 	OrderType string     `json:"order_type"`
 	CreatedAt time.Time  `json:"created_at"`
+	Paid      bool       `json:"paid"` // pay-first QR order: nobody bills it later, so the kitchen may hand it over
 	Items     []ItemView `json:"items"`
 }
 
@@ -33,7 +35,7 @@ func (h *Handler) Tickets(w http.ResponseWriter, r *http.Request) {
 		statuses = []string{"pending_approval"}
 	}
 	rows, err := h.DB.Query(r.Context(), `
-		SELECT k.id::text, k.kot_no, k.status, k.source, k.order_id::text, o.order_type, o.order_no, COALESCE(t.name,''), k.created_at
+		SELECT k.id::text, k.kot_no, k.status, k.source, k.order_id::text, o.order_type, o.order_no, COALESCE(t.name,''), k.created_at, o.status='paid'
 		FROM pos.kots k JOIN pos.orders o ON o.id=k.order_id LEFT JOIN catalog.dining_tables t ON t.id=o.table_id
 		WHERE k.outlet_id=$1::bigint AND k.status = ANY($2) ORDER BY k.created_at`, outletOf(r), statuses)
 	if err != nil {
@@ -47,7 +49,7 @@ func (h *Handler) Tickets(w http.ResponseWriter, r *http.Request) {
 		var t Ticket
 		var otype, tname string
 		var no int
-		if err := rows.Scan(&t.ID, &t.No, &t.Status, &t.Source, &t.OrderID, &otype, &no, &tname, &t.CreatedAt); err != nil {
+		if err := rows.Scan(&t.ID, &t.No, &t.Status, &t.Source, &t.OrderID, &otype, &no, &tname, &t.CreatedAt, &t.Paid); err != nil {
 			rows.Close()
 			httpx.Fail(w, err)
 			return
@@ -112,9 +114,12 @@ func (h *Handler) KotStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	c := claims(r)
 	outlet := outletOf(r)
-	var from, orderID string
+	var from, orderID, source string
 	var kotNo int
-	err := h.DB.QueryRow(r.Context(), `SELECT status, order_id::text, kot_no FROM pos.kots WHERE id=$1::bigint AND outlet_id=$2::bigint`, id, outlet).Scan(&from, &orderID, &kotNo)
+	var device *string
+	var paid bool
+	err := h.DB.QueryRow(r.Context(), `SELECT k.status, k.order_id::text, k.kot_no, k.source, k.device_session_id::text, o.status='paid'
+		FROM pos.kots k JOIN pos.orders o ON o.id=k.order_id WHERE k.id=$1::bigint AND k.outlet_id=$2::bigint`, id, outlet).Scan(&from, &orderID, &kotNo, &source, &device, &paid)
 	if errors.Is(err, pgx.ErrNoRows) {
 		httpx.Error(w, http.StatusNotFound, "ticket not found")
 		return
@@ -123,7 +128,7 @@ func (h *Handler) KotStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	allowed := (c.Has("kitchen.view") && canMove(kitchenMoves, from, in.Status)) ||
-		(c.Has("order.create") && canMove(floorMoves, from, in.Status))
+		((c.Has("order.create") || paid && c.Has("kitchen.view")) && canMove(floorMoves, from, in.Status))
 	if !allowed {
 		httpx.Error(w, http.StatusConflict, fmt.Sprintf("a ticket that is %q cannot be changed to %q by you", from, in.Status))
 		return
@@ -148,10 +153,32 @@ func (h *Handler) KotStatus(w http.ResponseWriter, r *http.Request) {
 		var no int
 		_ = h.DB.QueryRow(r.Context(), `SELECT o.order_type, o.order_no, COALESCE(t.name,'') FROM pos.orders o LEFT JOIN catalog.dining_tables t ON t.id=o.table_id WHERE o.id=$1::bigint`, orderID).Scan(&otype, &no, &tname)
 		lbl = label(otype, tname, no)
-		h.N.Send(r.Context(), outlet, []string{"waiter", "cashier"}, "kot.ready", "Ready to serve: "+lbl, fmt.Sprintf("KOT #%d is ready", kotNo),
+		audience := []string{"waiter", "cashier"}
+		if source == "qr" { // ordered from a phone: the manager follows these too, and the guest's phone rings
+			audience = append(audience, "manager", "owner")
+			if device != nil {
+				h.tellGuestReady(r, *device, id, kotNo, lbl)
+			}
+		}
+		h.N.Send(r.Context(), outlet, audience, "kot.ready", "Order ready: "+lbl, fmt.Sprintf("KOT #%d is ready to serve", kotNo),
 			map[string]any{"kot_id": id, "order_id": orderID})
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// tellGuestReady sends "your order is ready" to the phone that placed the order (if the guest allowed it).
+func (h *Handler) tellGuestReady(r *http.Request, deviceID, kotID string, kotNo int, lbl string) {
+	if h.N.Push == nil {
+		return
+	}
+	var outlet, token string
+	if err := h.DB.QueryRow(r.Context(), `
+		SELECT o.name, t.qr_token FROM qr.device_sessions d JOIN qr.table_sessions s ON s.id=d.session_id
+		JOIN catalog.dining_tables t ON t.id=s.table_id JOIN core.outlets o ON o.id=s.outlet_id WHERE d.id=$1::bigint`, deviceID).Scan(&outlet, &token); err != nil {
+		return
+	}
+	h.N.Push.ToGuest(deviceID, push.Message{Title: "Your order is ready", Body: fmt.Sprintf("%s: order #%d for %s is ready", outlet, kotNo, lbl),
+		URL: "/t/" + token, Tag: "kot-" + kotID})
 }
 
 // ApproveKot lets staff accept a QR customer's order: it then goes to the kitchen.
