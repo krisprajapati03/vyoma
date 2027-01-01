@@ -1,6 +1,6 @@
 <script setup>
-// "Tell me when my order is ready": a real phone notification, also with the phone locked.
-import { ref, onMounted } from 'vue'
+// "Tell me when it is ready": a real phone notification, also with the phone locked.
+import { ref, computed, onMounted } from 'vue'
 import { BellRing, Bell } from '@lucide/vue'
 import { api } from '@shared/api/client'
 import { enablePush, pushPermission } from '@shared/api/push'
@@ -21,24 +21,25 @@ async function turnOn(quiet) {
 }
 // allowed before: link this phone to today's table without asking again
 onMounted(() => { if (state.value === 'granted') turnOn(true) })
+const say = computed(() => {
+  if (done.value) return ['Alerts are on', 'We will notify this phone when your food is ready']
+  if (state.value === 'denied') return ['Keep this page open', 'Notifications are blocked in this browser, but this page rings when your food is ready']
+  if (state.value === 'unsupported') return ['Keep this page open', 'It rings when your food is ready']
+  return ['Tell me when it is ready', 'Works with the phone locked']
+})
 </script>
 
 <template>
-  <div class="notify" role="status">
-    <BellRing v-if="done" :size="20" /><Bell v-else :size="20" />
-    <p v-if="done" class="grow">We will notify this phone when your order is ready.</p>
-    <p v-else-if="state === 'denied'" class="grow">Notifications are blocked in this browser. Keep this page open and it will ring when your order is ready.</p>
-    <p v-else-if="state === 'unsupported'" class="grow">Keep this page open. It will ring when your order is ready.</p>
-    <template v-else>
-      <p class="grow">Get a notification when your order is ready, even with the phone locked.</p>
-      <button class="btn btn-sm" :disabled="busy" @click="turnOn(false)">Notify me</button>
-    </template>
+  <div class="notify kard" role="status">
+    <span class="ibox"><BellRing v-if="done" :size="22" /><Bell v-else :size="22" /></span>
+    <span class="grow"><b>{{ say[0] }}</b><small>{{ say[1] }}</small></span>
+    <button v-if="!done && !['denied', 'unsupported'].includes(state)" class="btn btn-soft btn-sm" :disabled="busy" @click="turnOn(false)">Turn on</button>
   </div>
 </template>
 
 <style scoped>
-.notify { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 14px; background: var(--qr-tint); font-size: 14px; }
-.notify svg { flex-shrink: 0; color: var(--c-accent-ink); }
-.grow { flex: 1; min-width: 0; }
+.notify { display: flex; align-items: center; gap: 14px; padding: 14px 16px; }
+b { display: block; }
+small { display: block; font-size: 13px; color: var(--c-text-muted); }
 .btn { flex-shrink: 0; }
 </style>

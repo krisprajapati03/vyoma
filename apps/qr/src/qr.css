@@ -1,44 +1,69 @@
-/* QR menu only: page canvas, buttons and the look of the shared pop-ups. Loaded after shared/styles/base.css.
-   No color codes here: use var(--c-*) from shared/theme/palette.js. Overrides start with #app so other apps are never touched. */
+/* QR menu only: fonts, buttons, cards and the look of the pop-ups. Loaded after shared/styles/base.css.
+   No color codes here: use var(--c-*). The shades come from the restaurant's own colour (shared/theme/palette.js: qrVars).
+   Overrides start with #app so other apps are never touched. */
+@font-face { font-family: 'Inter'; src: url('./fonts/inter.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: 'Plus Jakarta Sans'; src: url('./fonts/jakarta.woff2') format('woff2'); font-weight: 200 800; font-display: swap; }
 
 :root {
   --qr-ease: cubic-bezier(.2, .8, .2, 1);
-  /* soft surfaces made from the restaurant's own colour (shared/theme/palette.js: applyAccent) */
-  --qr-rail: color-mix(in srgb, var(--c-primary) 2.5%, var(--c-bg));
-  --qr-tint: color-mix(in srgb, var(--c-primary) 10%, var(--c-surface));
+  --qr-title: 'Plus Jakarta Sans', Inter, system-ui, sans-serif;
 }
-body { background: var(--c-surface); font-size: 15px; line-height: 1.45; }
-#app { font-variant-numeric: tabular-nums; }
-#app :focus-visible { outline: 2px solid var(--c-accent-ink, var(--c-primary)); outline-offset: 2px; }
-#app input:focus-visible { outline: none; }
+body { background: var(--c-bg); font-family: Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; font-size: 15px; line-height: 1.45; padding: 0; }
+html.locked, html.locked body { overflow: hidden; }
+#app { font-variant-numeric: tabular-nums; --c-overlay: color-mix(in srgb, var(--c-deep) 62%, transparent); }
+#app h1, #app h2, #app h3 { font-family: var(--qr-title); letter-spacing: -.02em; line-height: 1.15; }
+#app h2 { font-size: 19px; }
+#app :focus-visible { outline: 3px solid var(--c-accent-ink); outline-offset: 2px; }
+#app input:focus-visible, #app [tabindex="-1"]:focus-visible { outline: none; }
 
-#app .btn { min-height: 48px; padding: 10px 20px; border-radius: 12px; letter-spacing: -.1px; transition: background .15s, border-color .15s, opacity .15s, transform .15s var(--qr-ease); }
+/* small layout helpers */
+#app .grow { flex: 1; min-width: 0; }
+#app .small { font-size: 13px; }
+#app .kard { background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 20px; }
+#app .soft { background: var(--c-tint); color: var(--c-text); border-radius: 20px; }
+#app .sums { display: flex; flex-direction: column; gap: 5px; }
+#app .line { display: flex; gap: 12px; align-items: baseline; }
+#app .line.grand { padding-top: 6px; font-size: 20px; font-weight: 700; }
+#app .line.total { border-top: 1px solid var(--c-border); margin-top: 6px; padding-top: 10px; font-weight: 700; }
+#app .q { min-width: 28px; flex-shrink: 0; font-weight: 700; color: var(--c-accent-ink); white-space: nowrap; }
+#app .pill { display: inline-flex; align-items: center; border-radius: 99px; padding: 4px 11px; font-size: 13px; font-weight: 600; white-space: nowrap; background: var(--c-tint); color: var(--c-tint-ink); }
+#app .pill.warn { background: var(--c-warn); color: var(--c-warn-ink); }
+#app .pill.ok { background: var(--c-ok); color: var(--c-ok-ink); }
+#app .ibox { flex-shrink: 0; width: 44px; height: 44px; border-radius: 15px; display: grid; place-items: center; background: var(--c-tint); color: var(--c-tint-ink); }
+#app .ibox.deep { background: var(--c-deep); color: var(--c-on-deep); }
+#app .ibtn { flex-shrink: 0; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 14px; display: grid; place-items: center; cursor: pointer; color: var(--c-on-deep); background: color-mix(in srgb, var(--c-on-deep) 14%, transparent); }
+#app .ibtn:focus-visible { outline-color: var(--c-on-deep); }
+#app .upiqr { flex-shrink: 0; box-sizing: content-box; width: 104px; height: 104px; padding: 8px; border-radius: 12px; background: var(--c-paper); color: var(--c-paper-ink); }
+#app .upiqr svg { width: 100%; height: 100%; display: block; }
+
+#app .btn { min-height: 54px; padding: 10px 20px; border-radius: 16px; font-size: 16px; gap: 8px; white-space: normal; text-align: center; transition: background .15s, opacity .15s, transform .15s var(--qr-ease); }
 #app .btn:active:not(:disabled) { transform: scale(.98); }
-#app .btn-lg { min-height: 52px; font-size: 16px; }
-#app .btn-sm { min-height: 40px; padding: 6px 12px; font-size: 14px; }
-#app .input { min-height: 52px; padding: 10px 16px; border-radius: 12px; }
+#app .btn-sm { min-height: 44px; padding: 6px 16px; font-size: 15px; }
+#app .btn-outline, #app .btn-secondary { background: var(--c-surface); color: var(--c-text); border-color: var(--c-border-strong); }
+#app .btn-soft { background: var(--c-tint); color: var(--c-tint-ink); }
+#app .btn-link { min-height: 44px; background: transparent; color: var(--c-accent-ink); font-size: 15px; }
+#app .input { min-height: 52px; padding: 10px 16px; border-radius: 14px; border-color: var(--c-border-strong); }
+#app .input:focus { border-color: var(--c-accent-ink); box-shadow: 0 0 0 1px var(--c-accent-ink); }
+#app .field > .label { font-size: 14px; }
 
-/* pop-up sheets (shared Modal) */
+/* pop-up sheets (shared Modal and the options sheet) */
 #app .overlay { animation: qr-fade .18s ease-out; }
-#app .overlay .sheet { border: 0; border-radius: 20px; animation: qr-sheet .28s var(--qr-ease); }
-#app .sheet .head { padding: 18px 12px 10px 20px; border-bottom: 0; }
-#app .sheet .head h2 { font-size: 20px; font-weight: 700; letter-spacing: -.4px; line-height: 1.2; }
-#app .sheet .head .btn { width: 40px; padding: 0; flex-shrink: 0; }
+#app .overlay .sheet { border: 0; border-radius: 28px; background: var(--c-surface); animation: qr-sheet .28s var(--qr-ease); }
+#app .sheet .head { padding: 20px 16px 10px 20px; border-bottom: 0; }
+#app .sheet .head h2 { font-size: 21px; }
+#app .sheet .head .btn { width: 44px; padding: 0; flex-shrink: 0; background: var(--c-hover); border-radius: 14px; }
 #app .sheet .body { padding: 6px 20px 20px; }
-#app .sheet .foot { padding: 14px 20px calc(14px + env(safe-area-inset-bottom)); }
-/* size / add-on rows (shared ItemOptions) */
-#app .sheet .opt { min-height: 52px; padding: 12px 16px; border-radius: 12px; border-color: var(--c-border); }
-#app .sheet .opt.on { background: var(--qr-tint); color: var(--c-text); border-color: var(--c-active); box-shadow: inset 0 0 0 1px var(--c-active); }
-#app .sheet .opt.on .muted { opacity: 1; color: var(--c-text-muted); }
+#app .sheet .foot { padding: 14px 20px calc(20px + env(safe-area-inset-bottom)); }
 
-/* messages sit above the floating cart button */
-#app .toasts { bottom: calc(88px + env(safe-area-inset-bottom)); }
+/* messages come in at the top, so they never cover the button a guest needs next */
+#app .toasts { top: calc(14px + env(safe-area-inset-top)); bottom: auto; }
+#app .toast { border-radius: 16px; background: var(--c-deep); color: var(--c-on-deep); border-color: color-mix(in srgb, var(--c-on-deep) 35%, transparent); }
+#app .toast.error { background: var(--c-surface); color: var(--c-text); border: 2px solid var(--c-non-veg-mark); }
+#app .offline { background: var(--c-warn); color: var(--c-warn-ink); }
 
-@media (max-width: 640px) {
-  #app .overlay .sheet { border-radius: 24px 24px 0 0; }
-}
+@media (max-width: 640px) { #app .overlay .sheet { border-radius: 28px 28px 0 0; } }
 @keyframes qr-fade { from { opacity: 0; } }
-@keyframes qr-sheet { from { transform: translateY(32px); opacity: 0; } }
+@keyframes qr-sheet { from { transform: translateY(40px); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
   #app *, #app *::before, #app *::after { animation: none !important; transition: none !important; }
 }
