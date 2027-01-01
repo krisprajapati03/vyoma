@@ -96,8 +96,8 @@ hr.strong { border-top-style: solid; }
 
 <style>
 @media print {
-  body * { visibility: hidden; }
-  .slip, .slip * { visibility: visible; }
+  body:has(.slip) * { visibility: hidden; }
+  body:has(.slip) .slip, body:has(.slip) .slip * { visibility: visible; }
   .slip { position: absolute; left: 0; top: 0; border: 0 !important; width: 100% !important; max-width: none !important; padding: 0 !important; }
   .noprint { display: none !important; }
 }

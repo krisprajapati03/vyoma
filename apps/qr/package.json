@@ -6,7 +6,7 @@
   "scripts": {
     "icons": "node ../../shared/vite/make-icons.mjs public/icons",
     "dev": "npm run icons && vite",
-    "build": "npm run icons && vite build",
+    "build": "npm run icons && vite build && node ../../shared/vite/host-routes.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

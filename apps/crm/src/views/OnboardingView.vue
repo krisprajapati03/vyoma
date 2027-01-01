@@ -89,14 +89,14 @@ async function submit() {
   } catch (e) { toast.error(e.message) } finally { busy.value = false }
 }
 
-const adminUrl = import.meta.env.VITE_ADMIN_URL || ''
+const appUrl = import.meta.env.VITE_APP_URL || ''
 const welcome = computed(() => {
   if (!result.value) return ''
   const r = result.value
   return [
     `Hello ${f.value.owner_name}, your restaurant "${f.value.brand_name}" is ready on our POS.`,
     '',
-    adminUrl ? `Login: ${adminUrl}` : '',
+    appUrl ? `Login: ${appUrl}` : '',
     `Email: ${r.owner_email}`,
     `Temporary password: ${r.temp_password}`,
     `Free trial till: ${fmtDate(r.trial_ends_at)}`,

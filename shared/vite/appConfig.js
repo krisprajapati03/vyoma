@@ -31,6 +31,8 @@ const pushWorker = () => {
 export function appConfig({ root, port, name, shortName, description = '', push = false }) {
   return defineConfig({
     root,
+    // the browser needs the backend origin only to wake a sleeping server; API calls stay on /api
+    define: { __API_ORIGIN__: JSON.stringify(process.env.API_URL || '') },
     plugins: [
       vue(),
       push && pushWorker(),

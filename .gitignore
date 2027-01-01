@@ -17,3 +17,4 @@ frontend/dev-dist/
 
 # Claude Code local files (skills, settings, memory)
 .claude/
+.vercel/

@@ -3,7 +3,7 @@ const perm = 'customer.manage'
 
 export default {
   routes: [
-    { path: 'customers', component: () => import('@/views/loyalty/CustomersView.vue'), meta: { perm } },
+    { path: 'customers', component: () => import('@/admin/views/loyalty/CustomersView.vue'), meta: { perm } },
   ],
   nav: [
     { to: '/customers', label: 'Customers', perm, group: 'Back office' },

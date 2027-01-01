@@ -4,7 +4,7 @@ import { api } from '@shared/api/client'
 import { useToast } from '@shared/stores/toast'
 import Modal from '@shared/ui/Modal.vue'
 import ConfirmModal from '@shared/ui/ConfirmModal.vue'
-import QrSheet from '@/components/QrSheet.vue'
+import QrSheet from '@/admin/components/QrSheet.vue'
 import { useAuth } from '@/stores/auth'
 
 const toast = useToast()

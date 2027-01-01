@@ -3,8 +3,8 @@ import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAuth } from '@/stores/auth'
 import HeaderControls from '@shared/ui/HeaderControls.vue'
-import AlertBell from '@/components/AlertBell.vue'
-import { moduleNav } from '@/modules'
+import AlertBell from '@/admin/components/AlertBell.vue'
+import { moduleNav } from '@/admin/modules'
 
 const auth = useAuth()
 const route = useRoute()

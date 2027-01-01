@@ -1,8 +1,16 @@
 // Vercel serverless function: website form -> Vyoma CRM (POST /api/marketing/leads/capture).
 // The service token stays here on the server; the browser never sees it.
 
-const API = (process.env.LEAD_API_URL || 'https://galavpos.onrender.com').replace(/\/+$/, '');
-const TOKEN = process.env.MARKETING_SERVICE_TOKEN || '';
+// trim: values pasted into a dashboard often carry spaces; a trailing /api would double the path
+const API = (process.env.LEAD_API_URL || '').trim().replace(/\/+$/, '').replace(/\/api$/, '');
+const TOKEN = (process.env.MARKETING_SERVICE_TOKEN || '').trim();
+
+// What the customer sees when something breaks on our side. The real reason goes only to the server log.
+const SORRY = 'Abhi form submit nahi ho paya, kripya humein call karein.';
+function fail(res, status, reason) {
+  console.error('[lead] ' + reason);
+  return res.status(status).json({ error: SORRY });
+}
 
 const hits = new Map(); // tiny per-instance rate limit: 5 submits / 10 min / IP
 function limited(ip) {
@@ -19,7 +27,8 @@ const s = (v, n) => String(v ?? '').trim().replace(/\s+/g, ' ').slice(0, n);
 module.exports = async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'POST') return res.status(405).json({ error: 'method not allowed' });
-  if (!TOKEN) return res.status(503).json({ error: 'form is not configured yet' });
+  const missing = [!API && 'LEAD_API_URL', !TOKEN && 'MARKETING_SERVICE_TOKEN'].filter(Boolean);
+  if (missing.length) return fail(res, 503, 'missing environment variable: ' + missing.join(', '));
 
   const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'unknown';
   const b = typeof req.body === 'object' && req.body ? req.body : {};
@@ -55,11 +64,18 @@ module.exports = async (req, res) => {
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(50000), // Render free plan can take ~50s to wake up
     });
-    const data = await r.json().catch(() => ({}));
-    if (r.ok) return res.status(200).json({ ok: true });
-    if (r.status === 400) return res.status(400).json({ error: data.error || 'Please check the details' });
-    return res.status(502).json({ error: 'Could not save right now. Please try again in a minute.' });
-  } catch {
-    return res.status(502).json({ error: 'Could not reach the server. Please try again in a minute.' });
+    const text = await r.text();
+    let data = {};
+    try { data = JSON.parse(text) || {}; } catch {}
+    // success only if the CRM returned the lead id: a wrong URL can answer 200 with a web page
+    if (r.ok && data.id) return res.status(200).json({ ok: true });
+    const reason = 'CRM answered ' + r.status + ': ' + s(data.error || text, 200);
+    if (r.status === 400) {
+      console.error('[lead] ' + reason);
+      return res.status(400).json({ error: 'Kripya apni details check karke dobara try karein.' });
+    }
+    return fail(res, 502, reason);
+  } catch (err) {
+    return fail(res, 502, 'could not reach CRM: ' + err.message + (err.cause ? ' (' + err.cause.message + ')' : ''));
   }
 };

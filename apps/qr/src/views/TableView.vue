@@ -100,7 +100,7 @@ const wake = () => { if (visible()) { loadSession(); loadInfo() } }
 onMounted(async () => {
   await loadInfo()
   await loadSession()
-  timer = setInterval(() => { if (visible()) loadSession() }, 4000)
+  timer = setInterval(() => { if (visible()) loadSession() }, 8000)
   menuTimer = setInterval(() => { if (visible()) loadInfo() }, 45000) // new colour, prices, sold-out dishes
   document.addEventListener('visibilitychange', wake)
   addEventListener('scroll', spy, { passive: true })

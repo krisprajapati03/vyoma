@@ -423,7 +423,7 @@ function slipClosed() {
     <div v-else-if="!setup?.ready_for_orders" class="wrap">
       <div class="card pad stack blocked">
         <h2>Restaurant setup is not finished</h2>
-        <p class="muted">Orders cannot be taken yet. Ask the owner or manager to add the menu and tables in the Admin app.</p>
+        <p class="muted">Orders cannot be taken yet. Ask the owner or manager to add the menu and tables.</p>
         <ul class="need">
           <li :class="{ done: setup?.categories > 0 }">Menu categories</li>
           <li :class="{ done: setup?.items > 0 }">Menu items</li>

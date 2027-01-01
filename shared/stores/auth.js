@@ -1,5 +1,5 @@
-// Auth store for the restaurant apps (Admin and POS). Each app calls defineAuthStore('admin' | 'pos')
-// in its own src/stores/auth.js. The server only lets a user into the app their role belongs to.
+// Auth store for the restaurant app. It calls defineAuthStore('web') in its own src/stores/auth.js.
+// The router then picks the screens from the permissions the server returns.
 import { defineStore } from 'pinia'
 import { api, loadSession, saveSession, getOutletId, saveOutletId } from '../api/client.js'
 

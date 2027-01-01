@@ -5,7 +5,7 @@ import { useAuth } from '@/stores/auth'
 import { useToast } from '@shared/stores/toast'
 import { formatINR } from '@shared/api/money'
 import { qrAccents, accentVars } from '@shared/theme/palette.js'
-import GatewayCard from '@/components/GatewayCard.vue'
+import GatewayCard from '@/admin/components/GatewayCard.vue'
 
 const auth = useAuth()
 const toast = useToast()

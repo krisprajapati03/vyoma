@@ -70,7 +70,7 @@ func (p brandProgress) steps() []activationStep {
 		{"login", "Owner signed in", p.OwnerLoggedIn, boolText(p.OwnerLoggedIn, "Owner has logged in", "Owner never signed in"),
 			"Call the owner, confirm they received the login details (reset the password from Staff logins if needed)."},
 		{"menu", "Menu added", p.Items > 0, countText(p.Items, "menu item"),
-			"Owner must add categories and items in the Admin app, nobody can take orders before that."},
+			"Owner must add categories and items after signing in, nobody can take orders before that."},
 		{"tables", "Tables added", p.Tables > 0, countText(p.Tables, "table"),
 			"Owner must add tables, the POS picks a table first."},
 		{"staff", "Staff logins created", p.Staff > 0, countText(p.Staff, "staff login"),

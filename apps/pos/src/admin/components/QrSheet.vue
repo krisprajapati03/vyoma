@@ -53,8 +53,8 @@ watchEffect(async () => {
 
 <style>
 @media print {
-  body * { visibility: hidden; }
-  #qr-print-area, #qr-print-area * { visibility: visible; }
+  body:has(#qr-print-area) * { visibility: hidden; }
+  body:has(#qr-print-area) #qr-print-area, body:has(#qr-print-area) #qr-print-area * { visibility: visible; }
   #qr-print-area { position: absolute; left: 0; top: 0; width: 100%; grid-template-columns: repeat(3, 1fr) !important; }
   .no-print { display: none !important; }
 }

@@ -2,6 +2,8 @@
 // on :8099), cashier-confirmed payment, kitchen, manager notifications, push subscriptions.
 // Needs the API running with RAZORPAY_API_URL=http://localhost:8099 and `go run ./cmd/seed` done.
 import http from 'node:http'
+const PASS = process.env.SEED_PASSWORD
+if (!PASS) { console.log('set SEED_PASSWORD to the password used with cmd/seed, or run scripts/run_all_checks.sh'); process.exit(1) }
 const B = (process.env.API || 'http://localhost:8090') + '/api'
 let pass = 0, fail = 0
 const ok = (name, cond, info) => { cond ? pass++ : fail++; console.log(cond ? `  ok    ${name}` : `  FAIL  ${name} -> ${JSON.stringify(info)?.slice(0, 300)}`) }
@@ -45,8 +47,8 @@ const guest = (token) => {
 }
 
 try {
-  const owner = await staff('owner@demo.local', 'Owner@12345', 'admin'), manager = await staff('manager@demo.local', 'Manager@12345', 'admin')
-  const cashier = await staff('cashier@demo.local', 'Cashier@12345', 'pos'), waiter = await staff('waiter@demo.local', 'Waiter@12345', 'pos'), kitchen = await staff('kitchen@demo.local', 'Kitchen@12345', 'pos')
+  const owner = await staff('owner@demo.local', PASS, 'admin'), manager = await staff('manager@demo.local', PASS, 'admin')
+  const cashier = await staff('cashier@demo.local', PASS, 'pos'), waiter = await staff('waiter@demo.local', PASS, 'pos'), kitchen = await staff('kitchen@demo.local', PASS, 'pos')
   const tickets = async () => (await kitchen('GET', '/kitchen/tickets')).j
   const notes = async (who, type) => (await who('GET', '/notifications')).j.filter((x) => x.type === type)
 

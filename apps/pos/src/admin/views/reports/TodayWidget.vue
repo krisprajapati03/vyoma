@@ -1,6 +1,6 @@
 <script setup>
 // Dashboard widget: today's sales at a glance. Shows nothing for users without report.view.
-// Usage (integrator): import TodayWidget from '@/views/reports/TodayWidget.vue' and place <TodayWidget /> in the dashboard.
+// Usage (integrator): import TodayWidget from '@/admin/views/reports/TodayWidget.vue' and place <TodayWidget /> in the dashboard.
 import { ref, onMounted } from 'vue'
 import { api } from '@shared/api/client'
 import { useAuth } from '@/stores/auth'

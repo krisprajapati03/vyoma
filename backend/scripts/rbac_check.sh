@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+: "${SEED_PASSWORD:?set it to the password used with cmd/seed, or run scripts/run_all_checks.sh}"
 # Local smoke test for RBAC with FIXED roles and separate apps.
 # Needs the API running and `go run ./cmd/seed` done.   Usage: bash scripts/rbac_check.sh
 B=${API:-http://localhost:8080}
@@ -8,11 +9,11 @@ J='Content-Type: application/json'
 login() { # email password app
   curl -s -X POST $B/api/auth/login -H "$J" -d "{\"email\":\"$1\",\"password\":\"$2\",\"app\":\"$3\"}" | sed -E 's/.*"access_token":"([^"]+)".*/\1/'
 }
-OWNER=$(login owner@demo.local Owner@12345 admin)
-MANAGER=$(login manager@demo.local Manager@12345 admin)
-CASHIER=$(login cashier@demo.local Cashier@12345 pos)
-WAITER=$(login waiter@demo.local Waiter@12345 pos)
-KITCHEN=$(login kitchen@demo.local Kitchen@12345 pos)
+OWNER=$(login owner@demo.local $SEED_PASSWORD admin)
+MANAGER=$(login manager@demo.local $SEED_PASSWORD admin)
+CASHIER=$(login cashier@demo.local $SEED_PASSWORD pos)
+WAITER=$(login waiter@demo.local $SEED_PASSWORD pos)
+KITCHEN=$(login kitchen@demo.local $SEED_PASSWORD pos)
 WEMAIL="rbac.waiter.$RANDOM$RANDOM@x.com"
 OUTLET=$(curl -s $B/api/me -H "Authorization: Bearer $OWNER" | sed -E 's/.*"outlets":\[\{"id":"([^"]+)".*/\1/')
 
@@ -31,16 +32,21 @@ login_code() { curl -s -o /dev/null -w "%{http_code}" -X POST $B/api/auth/login 
 check_code() { if [ "$2" = "$3" ]; then pass=$((pass+1)); echo "  ok    $1 ($3)"; else fail=$((fail+1)); echo "  FAIL  $1: wanted $2 got $3"; fi; }
 
 echo "== separate apps: each role can only sign in to its own app =="
-check_code "owner   -> admin app" 200 "$(login_code '{"email":"owner@demo.local","password":"Owner@12345","app":"admin"}')"
-check_code "manager -> admin app" 200 "$(login_code '{"email":"manager@demo.local","password":"Manager@12345","app":"admin"}')"
-check_code "cashier -> pos app"   200 "$(login_code '{"email":"cashier@demo.local","password":"Cashier@12345","app":"pos"}')"
-check_code "cashier refused in admin app" 403 "$(login_code '{"email":"cashier@demo.local","password":"Cashier@12345","app":"admin"}')"
-check_code "waiter refused in admin app"  403 "$(login_code '{"email":"waiter@demo.local","password":"Waiter@12345","app":"admin"}')"
-check_code "kitchen refused in admin app" 403 "$(login_code '{"email":"kitchen@demo.local","password":"Kitchen@12345","app":"admin"}')"
-check_code "owner refused in pos app"     403 "$(login_code '{"email":"owner@demo.local","password":"Owner@12345","app":"pos"}')"
-check_code "manager refused in pos app"   403 "$(login_code '{"email":"manager@demo.local","password":"Manager@12345","app":"pos"}')"
-check_code "login without app refused"    400 "$(login_code '{"email":"owner@demo.local","password":"Owner@12345"}')"
-check_code "unknown app refused"          400 "$(login_code '{"email":"owner@demo.local","password":"Owner@12345","app":"crm"}')"
+check_code "owner   -> admin app" 200 "$(login_code '{"email":"owner@demo.local","password":"'"$SEED_PASSWORD"'","app":"admin"}')"
+check_code "manager -> admin app" 200 "$(login_code '{"email":"manager@demo.local","password":"'"$SEED_PASSWORD"'","app":"admin"}')"
+check_code "cashier -> pos app"   200 "$(login_code '{"email":"cashier@demo.local","password":"'"$SEED_PASSWORD"'","app":"pos"}')"
+check_code "cashier refused in admin app" 403 "$(login_code '{"email":"cashier@demo.local","password":"'"$SEED_PASSWORD"'","app":"admin"}')"
+check_code "waiter refused in admin app"  403 "$(login_code '{"email":"waiter@demo.local","password":"'"$SEED_PASSWORD"'","app":"admin"}')"
+check_code "kitchen refused in admin app" 403 "$(login_code '{"email":"kitchen@demo.local","password":"'"$SEED_PASSWORD"'","app":"admin"}')"
+check_code "owner refused in pos app"     403 "$(login_code '{"email":"owner@demo.local","password":"'"$SEED_PASSWORD"'","app":"pos"}')"
+check_code "manager refused in pos app"   403 "$(login_code '{"email":"manager@demo.local","password":"'"$SEED_PASSWORD"'","app":"pos"}')"
+check_code "login without app refused"    400 "$(login_code '{"email":"owner@demo.local","password":"'"$SEED_PASSWORD"'"}')"
+check_code "owner -> single app (web)" 200 "$(login_code '{"email":"owner@demo.local","password":"'"$SEED_PASSWORD"'","app":"web"}')"
+check_code "manager -> single app (web)" 200 "$(login_code '{"email":"manager@demo.local","password":"'"$SEED_PASSWORD"'","app":"web"}')"
+check_code "cashier -> single app (web)" 200 "$(login_code '{"email":"cashier@demo.local","password":"'"$SEED_PASSWORD"'","app":"web"}')"
+check_code "waiter -> single app (web)" 200 "$(login_code '{"email":"waiter@demo.local","password":"'"$SEED_PASSWORD"'","app":"web"}')"
+check_code "kitchen -> single app (web)" 200 "$(login_code '{"email":"kitchen@demo.local","password":"'"$SEED_PASSWORD"'","app":"web"}')"
+check_code "unknown app refused"          400 "$(login_code '{"email":"owner@demo.local","password":"'"$SEED_PASSWORD"'","app":"crm"}')"
 
 echo "== the fixed panel of each role =="
 for who in OWNER MANAGER CASHIER WAITER KITCHEN; do

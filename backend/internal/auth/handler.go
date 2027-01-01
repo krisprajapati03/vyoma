@@ -18,6 +18,7 @@ type Handler struct {
 	Tokens     *Tokens
 	RefreshTTL time.Duration
 	IP         *IPAccess // per-outlet network lock (nil = no lock)
+	Reset      PasswordReset // CRM "forgot password"
 	limiter    *failLimiter
 }
 
@@ -283,10 +284,12 @@ func clientIP(r *http.Request) string {
 
 // ---------------- which app a user may sign in to ----------------
 
-func validApp(a string) bool { return a == "admin" || a == "pos" }
+func validApp(a string) bool { return a == "web" || a == "admin" || a == "pos" }
 
 // appMismatch returns a friendly message when someone tries the wrong app, or "" when fine.
-// Admin app: owner / manager (panel.admin).  POS app: cashier / waiter / kitchen.
+// web: the single restaurant app, any role that has a panel (the app picks the screens from the permissions).
+// admin / pos: the older separate apps, still accepted for installed copies and saved sessions.
+// admin: owner / manager (panel.admin).  pos: cashier / waiter / kitchen.
 func appMismatch(app string, perms []string) string {
 	has := func(p string) bool {
 		for _, x := range perms {
@@ -297,6 +300,10 @@ func appMismatch(app string, perms []string) string {
 		return false
 	}
 	switch app {
+	case "web":
+		if !has("panel.admin") && !has("panel.pos") && !has("panel.waiter") && !has("panel.kitchen") {
+			return "this account has no panel assigned. Ask your manager"
+		}
 	case "admin":
 		if !has("panel.admin") {
 			return "this account is for the POS app. Please sign in there"

@@ -30,6 +30,12 @@ type Config struct {
 	PushContact string
 	// RazorpayURL is only changed by the tests.
 	RazorpayURL string
+
+	// CRM "forgot password" email (see internal/auth/crm_reset.go)
+	BrevoAPIKey        string
+	MailFrom           string
+	CRMURL             string
+	CRMAdminResetEmail string
 }
 
 func get(key, def string) string {
@@ -60,6 +66,11 @@ func Load() (*Config, error) {
 		MarketingToken: get("MARKETING_SERVICE_TOKEN", ""),
 		PushContact:    get("PUSH_CONTACT", ""),
 		RazorpayURL:    get("RAZORPAY_API_URL", "https://api.razorpay.com"),
+
+		BrevoAPIKey:        get("BREVO_API_KEY", ""),
+		MailFrom:           get("MAIL_FROM", ""),
+		CRMURL:             get("CRM_URL", ""),
+		CRMAdminResetEmail: get("CRM_ADMIN_RESET_EMAIL", ""),
 	}
 	// Online (Render / Vercel) the API always sits behind proxies, so the caller's address is in X-Forwarded-For.
 	// Without this the lock would see the proxy's own address and let everybody in (or nobody).

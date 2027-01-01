@@ -1,15 +1,16 @@
 <script setup>
-// One sign-in page for every Vyoma app (POS, Admin, CRM). An app passes its name, who signs in, a short tagline and points
+// One sign-in page for every Vyoma app (restaurant app, CRM). An app passes its name, who signs in, a short tagline and points
 // that shows what the app produces, and a `login(email, password)` function. Colors come from the palette only.
 import { ref, computed } from 'vue'
 import { setTheme } from '../theme/palette.js'
 
 const props = defineProps({
-  app: { type: String, required: true },          // "POS", "Admin", "CRM"
+  app: { type: String, default: '' },             // "CRM", empty for the restaurant app
   audience: { type: String, default: '' },        // "Cashier, waiter and kitchen"
   tagline: { type: String, default: '' },        // one plain sentence on the brand panel
   points: { type: Array, default: () => [] },     // what this app does, short lines
   login: { type: Function, required: true },      // async (email, password) => void, throws Error(message)
+  forgot: { type: String, default: '' },          // route of the "forgot password" page, if the app has one
 })
 const emit = defineEmits(['success'])
 
@@ -60,7 +61,7 @@ function toggleTheme() {
 
       <form class="form" @submit.prevent="submit" novalidate>
         <div class="head">
-          <h1>Sign in to Vyoma {{ app }}</h1>
+          <h1>Sign in to Vyoma{{ app ? ' ' + app : '' }}</h1>
           <p class="muted">{{ audience }}</p>
         </div>
 
@@ -84,7 +85,8 @@ function toggleTheme() {
 
         <button class="btn btn-lg btn-block go" :disabled="!canSubmit">{{ busy ? 'Signing in' : 'Sign in' }}</button>
 
-        <p class="hint muted">Forgot your password? Ask your owner or Vyoma support to reset it</p>
+        <router-link v-if="forgot" class="hint" :to="forgot">Forgot password?</router-link>
+        <p v-else class="hint muted">Forgot your password? Ask your owner or Vyoma support to reset it</p>
       </form>
 
     </main>

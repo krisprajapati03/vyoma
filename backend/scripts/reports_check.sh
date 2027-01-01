@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+: "${SEED_PASSWORD:?set it to the password used with cmd/seed, or run scripts/run_all_checks.sh}"
 # API check for the REPORTS module. Needs: API running on $API (default :8083) against a database that has the seed
 # and the fixtures:  docker exec -i pos_postgres psql -U pos -d pos_reports -v ON_ERROR_STOP=1 < scripts/reports_fixtures.sql
 # Usage: bash scripts/reports_check.sh        (needs node for reading JSON)
@@ -9,11 +10,11 @@ pass=0; fail=0
 J='Content-Type: application/json'
 
 login() { curl -s -X POST $B/api/auth/login -H "$J" -d "{\"email\":\"$1\",\"password\":\"$2\",\"app\":\"$3\"}" | sed -E 's/.*"access_token":"([^"]+)".*/\1/'; }
-OWNER=$(login owner@demo.local Owner@12345 admin)
-MANAGER=$(login manager@demo.local Manager@12345 admin)
-CASHIER=$(login cashier@demo.local Cashier@12345 pos)
-WAITER=$(login waiter@demo.local Waiter@12345 pos)
-KITCHEN=$(login kitchen@demo.local Kitchen@12345 pos)
+OWNER=$(login owner@demo.local $SEED_PASSWORD admin)
+MANAGER=$(login manager@demo.local $SEED_PASSWORD admin)
+CASHIER=$(login cashier@demo.local $SEED_PASSWORD pos)
+WAITER=$(login waiter@demo.local $SEED_PASSWORD pos)
+KITCHEN=$(login kitchen@demo.local $SEED_PASSWORD pos)
 OUTLET=$(curl -s $B/api/me -H "Authorization: Bearer $OWNER" | sed -E 's/.*"outlets":\[\{"id":"([^"]+)".*/\1/')
 
 ok()  { pass=$((pass+1)); echo "  ok    $1"; }

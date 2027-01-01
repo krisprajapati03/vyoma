@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+: "${SEED_PASSWORD:?set it to the password used with cmd/seed, or run scripts/run_all_checks.sh}"
 # Checks that the CRM's plans and subscriptions really control the restaurant side:
 # plan features, expiry (with grace), suspension. Needs the API running + seed.
 # Usage: API=http://localhost:8090 PGDB=pos_test bash scripts/plans_check.sh
@@ -21,7 +22,7 @@ expect() { local label=$1 want=$2; shift 2; call "$@"; if [ "$CODE" = "$want" ];
 jget() { node -e "let o;try{o=JSON.parse(require('fs').readFileSync('$OUT','utf8'))}catch(e){console.log('');process.exit()};let v=process.argv[1].split('.').reduce((a,k)=>a==null?a:a[k],o);console.log(v==null?'':v)" "$1"; }
 sql() { docker exec pos_postgres psql -U pos -d $PGDB -qtAc "$1" >/dev/null; }
 
-CRM=$(curl -s -X POST $B/api/crm/auth/login -H "$J" -d '{"email":"admin@crm.local","password":"Admin@12345"}' | sed -E 's/.*"access_token":"([^"]+)".*/\1/')
+CRM=$(curl -s -X POST $B/api/crm/auth/login -H "$J" -d '{"email":"admin@crm.local","password":"'"$SEED_PASSWORD"'"}' | sed -E 's/.*"access_token":"([^"]+)".*/\1/')
 call $CRM GET /crm/plans
 STARTER=$(node -e "const p=JSON.parse(require('fs').readFileSync('$OUT','utf8'));console.log(p.find(x=>x.code==='starter').id)")
 GROWTH=$(node -e "const p=JSON.parse(require('fs').readFileSync('$OUT','utf8'));console.log(p.find(x=>x.code==='growth').id)")
