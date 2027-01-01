@@ -23,7 +23,7 @@ watchEffect(async () => {
 
 <template>
   <Modal :title="tables.length === 1 ? `QR for table ${tables[0].name}` : 'Table QR codes'" wide @close="emit('close')">
-    <p class="hint no-print">Print and place one on each table. Guests scan it, the waiter approves them, and they can order from their phone.</p>
+    <p class="hint no-print">Print and place one on each table. Guests scan it to see the menu and order from their phone.</p>
     <div id="qr-print-area" class="sheet">
       <div v-for="t in tables" :key="t.id" class="qrcard">
         <div class="bold">{{ outlet }}</div>

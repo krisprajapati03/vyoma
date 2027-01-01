@@ -4,6 +4,8 @@ import { api } from '@shared/api/client'
 import { useAuth } from '@/stores/auth'
 import { useToast } from '@shared/stores/toast'
 import { formatINR } from '@shared/api/money'
+import { qrAccents, accentVars } from '@shared/theme/palette.js'
+import GatewayCard from '@/admin/components/GatewayCard.vue'
 
 const auth = useAuth()
 const toast = useToast()
@@ -23,6 +25,10 @@ const taxModes = [
   { v: 'composition', t: 'Composition scheme', d: 'Bill of Supply. No GST is charged to the customer.' },
   { v: 'no_tax', t: 'No tax', d: 'Plain bill without any tax lines.' },
 ]
+
+// the QR menu preview uses the same colour rules as the guest's phone
+const look = computed(() => accentVars(f.value?.qr_accent || qrAccents[0].hex))
+const accentName = computed(() => qrAccents.find((c) => c.hex === f.value?.qr_accent)?.name || 'Your own colour')
 
 // Only an illustration. The real calculation always happens on the server.
 const example = computed(() => {
@@ -83,7 +89,7 @@ async function save() {
       method: 'PUT',
       body: {
         id: x.id, name: x.name, address: x.address, city: x.city, state_code: x.state_code, phone: x.phone,
-        gstin: x.gstin, fssai: x.fssai, upi_id: x.upi_id, qr_enabled: x.qr_enabled, qr_auto_accept: x.qr_auto_accept, takeaway_direct: !!x.takeaway_direct, tax_mode: x.tax_mode, price_mode: x.price_mode,
+        gstin: x.gstin, fssai: x.fssai, upi_id: x.upi_id, qr_enabled: x.qr_enabled, qr_auto_accept: x.qr_auto_accept, qr_accent: x.qr_accent, qr_pay_first: x.qr_pay_first, takeaway_direct: !!x.takeaway_direct, tax_mode: x.tax_mode, price_mode: x.price_mode,
         gst_rate_bp: Math.round(Number(x.gst_percent) * 100), service_charge_bp: Math.round(Number(x.sc_percent || 0) * 100),
         cashier_max_discount_bp: Math.round(Number(x.cashier_disc_percent) * 100), manager_max_discount_bp: Math.round(Number(x.manager_disc_percent) * 100),
       },
@@ -191,13 +197,36 @@ async function save() {
       </div>
 
       <div class="card pad stack">
+        <h2>QR menu colour</h2>
+        <p class="hint">Pick your restaurant's colour. Guests see it on the QR menu within a minute of saving, also on phones that are already open.</p>
+        <div class="look">
+          <div class="stack">
+            <div class="swatches" role="radiogroup" aria-label="QR menu colour">
+              <button v-for="c in qrAccents" :key="c.hex" type="button" role="radio" class="swatch" :aria-checked="f.qr_accent === c.hex" :aria-label="c.name" :title="c.name" :style="{ '--sw': c.hex }" @click="f.qr_accent = c.hex" />
+            </div>
+            <label class="row own"><input type="color" v-model="f.qr_accent" aria-label="Pick your own colour" /><span><b>{{ accentName }}</b><br /><span class="small muted">{{ f.qr_accent }}. Tap the box to pick any colour</span></span></label>
+          </div>
+          <div class="phone" :style="look" aria-hidden="true">
+            <div class="ph-top"><b>{{ f.name }}</b><span>Table 1</span></div>
+            <div class="ph-body">
+              <div class="ph-rail"><span class="on"><i />Starters</span><span><i />Mains</span><span><i />Drinks</span></div>
+              <div class="ph-list"><div v-for="d in ['Paneer tikka', 'Veg momos']" :key="d"><i /><p><b>{{ d }}</b>₹180</p><em>+</em></div><strong>View order · 2<span>₹360</span></strong></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card pad stack">
         <h2>Customer QR ordering</h2>
-        <label class="row sw"><span class="switch"><input type="checkbox" v-model="f.qr_enabled" /><span /></span><span><b>Let guests order from their phone</b><br /><span class="small muted">Print the table QR codes from the Tables page. A waiter approves each table before guests can order.</span></span></label>
-        <label class="row sw" :class="{ dim: !f.qr_enabled }"><span class="switch"><input type="checkbox" v-model="f.qr_auto_accept" :disabled="!f.qr_enabled" /><span /></span><span><b>Send guest orders straight to the kitchen</b><br /><span class="small muted">Off (recommended): staff accept each QR order first. On: no approval step for orders.</span></span></label>
+        <label class="row sw"><span class="switch"><input type="checkbox" v-model="f.qr_enabled" /><span /></span><span><b>Let guests order from their phone</b><br /><span class="small muted">Print the table QR codes from the Tables page.</span></span></label>
+        <label class="row sw" :class="{ dim: !f.qr_enabled }"><span class="switch"><input type="checkbox" v-model="f.qr_pay_first" :disabled="!f.qr_enabled" /><span /></span><span><b>Guests pay before cooking starts</b><br /><span class="small muted">On: the order goes to the kitchen and the manager only after the payment is confirmed. Off: a waiter approves each table, and guests pay at the end.</span></span></label>
+        <label v-if="!f.qr_pay_first" class="row sw" :class="{ dim: !f.qr_enabled }"><span class="switch"><input type="checkbox" v-model="f.qr_auto_accept" :disabled="!f.qr_enabled" /><span /></span><span><b>Send guest orders straight to the kitchen</b><br /><span class="small muted">Off (recommended): staff accept each QR order first. On: no approval step for orders.</span></span></label>
       </div>
 
       <div class="row" style="justify-content:flex-end"><button class="btn btn-lg" :disabled="busy">Save settings</button></div>
     </form>
+
+    <GatewayCard v-if="f" style="margin-top:16px" />
 
     <div v-if="net" class="card pad stack" style="margin-top:16px">
       <h2>Network lock</h2>
@@ -259,6 +288,27 @@ async function save() {
 </template>
 
 <style scoped>
+.look { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; justify-content: space-between; }
+.look > .stack { flex: 1 1 260px; }
+.swatches { display: flex; flex-wrap: wrap; gap: 10px; }
+.swatch { width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--c-border-strong); background: var(--sw); cursor: pointer; }
+.swatch[aria-checked="true"] { box-shadow: 0 0 0 3px var(--c-surface), 0 0 0 5px var(--c-text); }
+.own { gap: 12px; cursor: pointer; }
+.own input { width: 52px; height: 44px; padding: 2px; border: 1px solid var(--c-border-strong); border-radius: 10px; background: var(--c-surface); cursor: pointer; }
+.phone { flex: 0 0 236px; border: 1px solid var(--c-border-strong); border-radius: 22px; overflow: hidden; background: var(--c-paper); color: var(--c-paper-ink); font-size: 11px; }
+.ph-top { padding: 12px 14px 10px; border-bottom: 1px solid var(--c-border); }
+.ph-top b { display: block; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ph-body { display: flex; min-height: 176px; }
+.ph-rail { width: 62px; background: color-mix(in srgb, var(--c-primary) 6%, var(--c-paper)); }
+.ph-rail span { display: grid; justify-items: center; gap: 3px; padding: 7px 0; border-left: 3px solid transparent; }
+.ph-rail i { width: 28px; height: 28px; border-radius: 50%; background: color-mix(in srgb, var(--c-primary) 28%, var(--c-paper)); }
+.ph-rail .on { background: var(--c-paper); border-color: var(--c-primary); color: var(--c-accent-ink); font-weight: 700; }
+.ph-list { flex: 1; padding: 4px 10px 10px; display: flex; flex-direction: column; }
+.ph-list div { display: flex; align-items: center; gap: 8px; padding: 9px 0; }
+.ph-list i { width: 34px; height: 34px; border-radius: 9px; background: color-mix(in srgb, var(--c-primary) 18%, var(--c-paper)); }
+.ph-list p { flex: 1; line-height: 1.4; } .ph-list p b { display: block; }
+.ph-list em { width: 24px; height: 24px; border-radius: 8px; display: grid; place-items: center; font-style: normal; font-size: 15px; background: var(--c-primary); color: var(--c-on-primary); }
+.ph-list strong { margin-top: auto; padding: 9px 11px; border-radius: 9px; display: flex; justify-content: space-between; background: var(--c-primary); color: var(--c-on-primary); }
 .opt { display: flex; gap: 12px; align-items: flex-start; padding: 12px; border: 1px solid var(--c-border-strong); border-radius: 12px; cursor: pointer; }
 .opt.on { border-color: var(--c-primary); background: var(--c-surface-alt); box-shadow: inset 0 0 0 1px var(--c-primary); }
 .opt input { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--c-primary); }

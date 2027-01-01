@@ -80,6 +80,7 @@ onBeforeUnmount(() => { offs.forEach((f) => f()); clearInterval(timer); clearInt
           <div class="row">
             <strong class="grow lbl">{{ t.label }}</strong>
             <span class="badge" v-if="t.source === 'qr'">QR</span>
+            <span class="badge solid" v-if="t.paid">Paid</span>
             <span class="mins" :class="{ bold: late(t) }">{{ mins(t.created_at) }} min</span>
           </div>
           <div class="small muted">KOT #{{ t.no }}</div>
@@ -95,6 +96,7 @@ onBeforeUnmount(() => { offs.forEach((f) => f()); clearInterval(timer); clearInt
             <button v-if="c.key === 'preparing'" class="btn btn-outline" @click="move(t, 'new')">Back</button>
             <button v-if="c.key === 'ready'" class="btn btn-outline" @click="move(t, 'preparing')">Undo</button>
             <button v-if="c.next" class="btn grow" @click="move(t, c.next)">{{ c.action }}</button>
+            <button v-else-if="t.paid" class="btn grow" @click="move(t, 'served')">Handed over</button>
             <span v-else class="small muted grow">Waiting for the waiter to serve</span>
           </div>
         </article>

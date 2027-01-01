@@ -13,7 +13,7 @@ export function onLive(type, cb) {
 const emit = (type, data) => listeners.get(type)?.forEach((cb) => { try { cb(data) } catch { /* ignore */ } })
 
 // notifications that are worth a sound for the person who receives them
-const LOUD = new Set(['kot.new', 'kot.ready', 'bill.requested', 'qr.request', 'qr.order'])
+const LOUD = new Set(['kot.new', 'kot.ready', 'bill.requested', 'qr.request', 'qr.order', 'qr.payment'])
 
 let stop = null
 let wasConnected = false

@@ -7,4 +7,5 @@ export default appConfig({
   name: 'Vyoma Menu',
   shortName: 'Vyoma Menu',
   description: 'Order from your table',
+  push: true,
 })

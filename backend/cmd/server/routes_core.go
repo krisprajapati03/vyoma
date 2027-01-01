@@ -29,6 +29,10 @@ func registerOutletRoutes(r chi.Router, d *Deps) {
 
 	r.Get("/outlet", cat.GetOutlet)
 	r.With(auth.Perm("settings.manage")).Put("/outlet", cat.UpdateOutlet)
+	// the restaurant's own Razorpay keys (online payment on the QR menu)
+	r.With(auth.Perm("settings.manage")).Get("/outlet/gateway", d.QR.GetGateway)
+	r.With(auth.Perm("settings.manage")).Put("/outlet/gateway", d.QR.SetGateway)
+	r.With(auth.Perm("settings.manage")).Delete("/outlet/gateway", d.QR.DeleteGateway)
 	r.Get("/setup/status", cat.SetupStatus)
 
 	// network lock: which public IP addresses the POS staff of this outlet may use

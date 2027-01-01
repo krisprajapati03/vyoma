@@ -19,6 +19,8 @@ export DATABASE_URL_UNPOOLED="$DATABASE_URL"
 export CLOUDINARY_CLOUD_NAME= CLOUDINARY_API_KEY= CLOUDINARY_API_SECRET=
 # lead-capture route of the CRM check (the server and the script both read this)
 export MARKETING_SERVICE_TOKEN="test-$(rnd)"
+# the pay-first QR check starts a fake Razorpay here: no real account, no real money
+export RAZORPAY_API_URL=http://localhost:8099
 
 go build -o bin/server.exe ./cmd/server || exit 1
 
@@ -37,7 +39,7 @@ fresh() {
 }
 
 bad=0
-for s in ${@:-rbac orders features inventory hr reports crm plans}; do
+for s in ${@:-rbac orders prepaid features inventory hr reports crm plans}; do
   fresh
   if [ "$s" = reports ]; then
     docker exec -i pos_postgres psql -U pos -d $DB -q -v ON_ERROR_STOP=1 < scripts/reports_fixtures.sql >/dev/null 2>&1
