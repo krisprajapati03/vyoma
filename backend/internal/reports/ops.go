@@ -109,7 +109,7 @@ func (h *Handler) Shifts(w http.ResponseWriter, r *http.Request) {
 		FROM pos.shifts s
 		LEFT JOIN core.users uo ON uo.id = s.opened_by
 		LEFT JOIN core.users uc ON uc.id = s.closed_by
-		LEFT JOIN pos.payments p ON p.shift_id = s.id AND EXISTS (SELECT 1 FROM pos.bills b WHERE b.id = p.bill_id AND b.status = 'paid')
+		LEFT JOIN pos.payments p ON p.shift_id = s.id AND EXISTS (SELECT 1 FROM pos.bills b WHERE b.id = p.bill_id AND b.status = 'paid' AND b.deleted_at IS NULL)
 		WHERE s.outlet_id = $1::bigint AND (s.opened_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date
 		GROUP BY s.id, uo.name, uc.name ORDER BY s.opened_at`, auth.OutletID(r.Context()), d.FromS(), d.ToS())
 	if err != nil {

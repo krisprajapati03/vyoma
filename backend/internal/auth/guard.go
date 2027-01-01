@@ -56,6 +56,8 @@ func LoadPrincipal(ctx context.Context, db *pgxpool.Pool, userID string) (*Princ
 	if feats, ferr := loadFeatures(ctx, db, p.BrandID); ferr == nil {
 		p.Perms = stripOffModules(p.Perms, feats)
 	}
+	// bill deletion / resequencing is a separate per-restaurant admin switch, off unless a CRM admin set it
+	p.Perms = stripBillResequencing(p.Perms, BillResequencingOn(ctx, db, p.BrandID))
 	// Owners see every outlet of the brand; everyone else only what is assigned.
 	if p.Role == "owner" {
 		p.Outlets, err = collect(ctx, db, `SELECT id::text FROM core.outlets WHERE brand_id=$1::bigint AND status NOT IN ('closed','suspended') ORDER BY name`, p.BrandID)

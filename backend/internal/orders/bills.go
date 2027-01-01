@@ -224,7 +224,7 @@ func (h *Handler) GenerateBill(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var billID string
-	err = tx.QueryRow(r.Context(), `SELECT id::text FROM pos.bills WHERE order_id=$1::bigint AND status='unpaid' FOR UPDATE`, oid).Scan(&billID)
+	err = tx.QueryRow(r.Context(), `SELECT id::text FROM pos.bills WHERE order_id=$1::bigint AND status='unpaid' AND deleted_at IS NULL FOR UPDATE`, oid).Scan(&billID)
 	switch {
 	case err == nil: // refresh the existing unpaid bill; same invoice number
 		_, err = tx.Exec(r.Context(), `
@@ -246,13 +246,26 @@ func (h *Handler) GenerateBill(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		invoice := fmt.Sprintf("%s/%s/%06d", code, finYear(time.Now()), n)
+		// a SEPARATE, purely internal operational number (never the invoice number above), only when
+		// this restaurant's CRM administrator has turned Bill Resequencing on; it can later be backfilled
+		var seqNo *int
+		if billResequencingOn(r.Context(), tx, c.BrandID) {
+			var sn int
+			if err := tx.QueryRow(r.Context(), `
+				INSERT INTO pos.bill_seq_counters (outlet_id, last) VALUES ($1::bigint,1)
+				ON CONFLICT (outlet_id) DO UPDATE SET last = bill_seq_counters.last + 1 RETURNING last`, outlet).Scan(&sn); err != nil {
+				httpx.Fail(w, err)
+				return
+			}
+			seqNo = &sn
+		}
 		err = tx.QueryRow(r.Context(), `
-			INSERT INTO pos.bills (order_id, outlet_id, invoice_no, document_type, tax_mode, gst_rate_bp, price_mode, service_charge_bp,
+			INSERT INTO pos.bills (order_id, outlet_id, invoice_no, bill_seq_no, document_type, tax_mode, gst_rate_bp, price_mode, service_charge_bp,
 			       subtotal, discount_type, discount_value, discount_amount, service_charge, taxable_value, cgst, sgst, non_gst_amount,
 			       round_off, grand_total, generated_by, discount_by, loyalty_points, loyalty_amount)
-			VALUES ($1::bigint,$2::bigint,$3,$4,$5,$6,$7,$8,$9,NULLIF($10,''),$11,$12,$13,$14,$15,$16,$17,$18,$19,$20::bigint,
-			       CASE WHEN $10 <> '' THEN $20::bigint END, $21, $22) RETURNING id::text`,
-			oid, outlet, invoice, res.DocumentType, ts.TaxMode, ts.RateBP, ts.PriceMode, ts.ServiceBP, res.Subtotal, in.DiscountType,
+			VALUES ($1::bigint,$2::bigint,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11,''),$12,$13,$14,$15,$16,$17,$18,$19,$20,$21::bigint,
+			       CASE WHEN $11 <> '' THEN $21::bigint END, $22, $23) RETURNING id::text`,
+			oid, outlet, invoice, seqNo, res.DocumentType, ts.TaxMode, ts.RateBP, ts.PriceMode, ts.ServiceBP, res.Subtotal, in.DiscountType,
 			in.DiscountValue, res.DiscountAmount, res.ServiceCharge, res.TaxableValue, res.CGST, res.SGST, res.NonGSTAmount,
 			res.RoundOff, res.GrandTotal, c.Subject, in.RedeemPoints, loyaltyAmt).Scan(&billID)
 	}
@@ -359,17 +372,22 @@ func (h *Handler) Pay(w http.ResponseWriter, r *http.Request) {
 	var oid, status, dtype, customerID string
 	var dvalue, loyaltyPts, loyaltyAmt int64
 	var ts taxSettings
+	var deletedAt *time.Time
 	err = tx.QueryRow(r.Context(), `
 		SELECT b.order_id::text, b.status, COALESCE(b.discount_type,''), b.discount_value, b.loyalty_points, b.loyalty_amount,
 		       COALESCE((SELECT o.customer_id::text FROM pos.orders o WHERE o.id=b.order_id),''),
-		       b.tax_mode, b.price_mode, b.gst_rate_bp, b.service_charge_bp
+		       b.tax_mode, b.price_mode, b.gst_rate_bp, b.service_charge_bp, b.deleted_at
 		FROM pos.bills b WHERE b.id=$1::bigint AND b.outlet_id=$2::bigint FOR UPDATE`, bid, outlet).
-		Scan(&oid, &status, &dtype, &dvalue, &loyaltyPts, &loyaltyAmt, &customerID, &ts.TaxMode, &ts.PriceMode, &ts.RateBP, &ts.ServiceBP)
+		Scan(&oid, &status, &dtype, &dvalue, &loyaltyPts, &loyaltyAmt, &customerID, &ts.TaxMode, &ts.PriceMode, &ts.RateBP, &ts.ServiceBP, &deletedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		httpx.Error(w, http.StatusNotFound, "bill not found")
 		return
 	} else if err != nil {
 		httpx.Fail(w, err)
+		return
+	}
+	if deletedAt != nil {
+		httpx.Error(w, http.StatusConflict, "this bill has been deleted and can no longer be paid")
 		return
 	}
 	if status != "unpaid" {
@@ -638,7 +656,7 @@ func (h *Handler) FindBills(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.DB.Query(r.Context(), `
 		SELECT b.id::text, b.invoice_no, o.order_type, o.order_no, COALESCE(t.name,''), b.status, b.grand_total, COALESCE(b.paid_at, b.created_at)
 		FROM pos.bills b JOIN pos.orders o ON o.id=b.order_id LEFT JOIN catalog.dining_tables t ON t.id=o.table_id
-		WHERE b.outlet_id=$1::bigint AND b.status <> 'void' AND b.created_at > now() - interval '30 days'
+		WHERE b.outlet_id=$1::bigint AND b.status <> 'void' AND b.deleted_at IS NULL AND b.created_at > now() - interval '30 days'
 		  AND (b.invoice_no ILIKE '%'||$2||'%' OR o.order_no::text = $2 OR t.name ILIKE $2)
 		ORDER BY b.created_at DESC LIMIT 20`, outletOf(r), q)
 	if err != nil {

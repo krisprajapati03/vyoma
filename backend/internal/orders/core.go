@@ -106,8 +106,13 @@ type PaymentView struct {
 }
 
 type BillView struct {
-	ID              string        `json:"id"`
-	InvoiceNo       string        `json:"invoice_no"`
+	ID        string `json:"id"`
+	InvoiceNo string `json:"invoice_no"`
+	// BillSeqNo is the separate internal operational number (set only when the restaurant's CRM
+	// administrator has turned Bill Resequencing on); InvoiceNo above is the legal tax invoice number
+	// and never changes. nil when resequencing is off or the bill predates turning it on.
+	BillSeqNo       *int          `json:"bill_seq_no,omitempty"`
+	Deleted         bool          `json:"deleted,omitempty"` // true once soft-deleted; invoice/amounts/payments below are kept exactly as issued
 	DocumentType    string        `json:"document_type"`
 	Status          string        `json:"status"`
 	TaxMode         string        `json:"tax_mode"`
@@ -224,6 +229,8 @@ func loadOrder(ctx context.Context, d dbq, outletID, orderID string) (*OrderView
 	}
 	irows.Close()
 
+	// the order's one bill to show: its live bill if it has one, else the newest deleted one (so the
+	// order still shows what was billed, clearly marked deleted, instead of silently looking unbilled).
 	b, err := loadBill(ctx, d, "o.order_id::text=$1", orderID)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, err
@@ -232,22 +239,27 @@ func loadOrder(ctx context.Context, d dbq, outletID, orderID string) (*OrderView
 	return o, nil
 }
 
-// loadBill reads the live (non-void) bill that matches the filter.
+// loadBill reads the non-void bill that matches the filter, preferring a live (non-deleted) one; a bill
+// looked up directly by its own id (billDetail, used by GetBill) is still returned after it is
+// soft-deleted: audit and "bill deleted" views must still be able to show its untouched invoice,
+// amounts and payments.
 func loadBill(ctx context.Context, d dbq, where string, arg string) (*BillView, error) {
 	b := &BillView{Payments: []PaymentView{}}
 	var dt *string
+	var deletedAt *time.Time
 	err := d.QueryRow(ctx, `
-		SELECT o.id::text, o.invoice_no, o.document_type, o.status, o.tax_mode, o.gst_rate_bp, o.price_mode, o.service_charge_bp,
+		SELECT o.id::text, o.invoice_no, o.bill_seq_no, o.deleted_at, o.document_type, o.status, o.tax_mode, o.gst_rate_bp, o.price_mode, o.service_charge_bp,
 		       o.subtotal, o.discount_type, o.discount_value, o.discount_amount, o.loyalty_points, o.loyalty_amount, o.service_charge, o.taxable_value,
 		       o.cgst, o.sgst, o.non_gst_amount, o.round_off, o.grand_total, o.created_at, o.paid_at
-		FROM pos.bills o WHERE `+strings.Replace(where, "o.order_id", "o.order_id", 1)+` AND o.status <> 'void'
-		ORDER BY o.created_at DESC LIMIT 1`, arg).
-		Scan(&b.ID, &b.InvoiceNo, &b.DocumentType, &b.Status, &b.TaxMode, &b.GSTRateBP, &b.PriceMode, &b.ServiceChargeBP,
+		FROM pos.bills o WHERE `+where+` AND o.status <> 'void'
+		ORDER BY (o.deleted_at IS NULL) DESC, o.created_at DESC LIMIT 1`, arg).
+		Scan(&b.ID, &b.InvoiceNo, &b.BillSeqNo, &deletedAt, &b.DocumentType, &b.Status, &b.TaxMode, &b.GSTRateBP, &b.PriceMode, &b.ServiceChargeBP,
 			&b.Subtotal, &dt, &b.DiscountValue, &b.DiscountAmount, &b.LoyaltyPoints, &b.LoyaltyAmount, &b.ServiceCharge, &b.TaxableValue,
 			&b.CGST, &b.SGST, &b.NonGSTAmount, &b.RoundOff, &b.GrandTotal, &b.CreatedAt, &b.PaidAt)
 	if err != nil {
 		return nil, err
 	}
+	b.Deleted = deletedAt != nil
 	if dt != nil {
 		b.DiscountType = *dt
 	}

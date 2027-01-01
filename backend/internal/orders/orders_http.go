@@ -190,7 +190,7 @@ func (h *Handler) Active(w http.ResponseWriter, r *http.Request) {
 		       (SELECT count(*) FROM pos.kots k WHERE k.order_id=o.id AND k.status='ready'),
 		       (SELECT count(*) FROM pos.kots k WHERE k.order_id=o.id AND k.status='pending_approval'),
 		       (SELECT count(*) FROM pos.kots k WHERE k.order_id=o.id AND k.status IN ('new','preparing')),
-		       (SELECT b.id::text FROM pos.bills b WHERE b.order_id=o.id AND b.status='unpaid' LIMIT 1)
+		       (SELECT b.id::text FROM pos.bills b WHERE b.order_id=o.id AND b.status='unpaid' AND b.deleted_at IS NULL LIMIT 1)
 		FROM pos.orders o LEFT JOIN catalog.dining_tables t ON t.id=o.table_id
 		WHERE o.outlet_id=$1::bigint AND o.status IN ('open','billed') ORDER BY o.created_at`, outletOf(r))
 	if err != nil {
@@ -215,16 +215,19 @@ func (h *Handler) Active(w http.ResponseWriter, r *http.Request) {
 }
 
 type listRow struct {
-	ID        string    `json:"id"`
-	Label     string    `json:"label"`
-	Type      string    `json:"order_type"`
-	Source    string    `json:"source"`
-	Status    string    `json:"status"`
-	CreatedAt time.Time `json:"created_at"`
-	Invoice   string    `json:"invoice_no"`
-	Total     int64     `json:"total"`
-	Items     int       `json:"items"`
-	By        string    `json:"created_by"`
+	ID          string    `json:"id"`
+	Label       string    `json:"label"`
+	Type        string    `json:"order_type"`
+	Source      string    `json:"source"`
+	Status      string    `json:"status"`
+	CreatedAt   time.Time `json:"created_at"`
+	Invoice     string    `json:"invoice_no"`
+	Total       int64     `json:"total"`
+	Items       int       `json:"items"`
+	By          string    `json:"created_by"`
+	BillID      string    `json:"bill_id,omitempty"`
+	BillSeqNo   *int      `json:"bill_seq_no,omitempty"`
+	BillDeleted bool      `json:"bill_deleted"`
 }
 
 // List is the manager's order history (Admin app). Filters: from, to (YYYY-MM-DD, India time), status, q.
@@ -253,10 +256,14 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		SELECT o.id::text, o.order_type, o.order_no, COALESCE(t.name,''), o.source, o.status, o.created_at,
 		       COALESCE(b.invoice_no,''), COALESCE(b.grand_total, COALESCE((SELECT sum(quantity*unit_price) FROM pos.order_items i WHERE i.order_id=o.id AND i.status='active'),0)),
 		       COALESCE((SELECT sum(quantity) FROM pos.order_items i WHERE i.order_id=o.id AND i.status='active'),0),
-		       COALESCE(u.name,'')
+		       COALESCE(u.name,''), COALESCE(b.id::text,''), b.bill_seq_no, COALESCE(b.deleted_at IS NOT NULL, false)
 		FROM pos.orders o
 		LEFT JOIN catalog.dining_tables t ON t.id=o.table_id
-		LEFT JOIN pos.bills b ON b.order_id=o.id AND b.status <> 'void'
+		-- the order's newest non-void bill, whether it was later deleted or not (history keeps showing it)
+		LEFT JOIN LATERAL (
+			SELECT id, invoice_no, grand_total, bill_seq_no, deleted_at FROM pos.bills
+			WHERE order_id=o.id AND status <> 'void' ORDER BY created_at DESC LIMIT 1
+		) b ON true
 		LEFT JOIN core.users u ON u.id=o.created_by
 		WHERE o.outlet_id=$1::bigint AND (o.created_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date
 		  AND ($4 = '' OR o.status = $4)
@@ -272,7 +279,8 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		var l listRow
 		var tname string
 		var no int
-		if err := rows.Scan(&l.ID, &l.Type, &no, &tname, &l.Source, &l.Status, &l.CreatedAt, &l.Invoice, &l.Total, &l.Items, &l.By); err != nil {
+		if err := rows.Scan(&l.ID, &l.Type, &no, &tname, &l.Source, &l.Status, &l.CreatedAt, &l.Invoice, &l.Total, &l.Items, &l.By,
+			&l.BillID, &l.BillSeqNo, &l.BillDeleted); err != nil {
 			httpx.Fail(w, err)
 			return
 		}
@@ -388,7 +396,7 @@ func (h *Handler) VoidItem(w http.ResponseWriter, r *http.Request) {
 
 func cancelOrderTx(r *http.Request, tx pgx.Tx, oid string, tableID *string, reason string) error {
 	ctx := r.Context()
-	if _, err := tx.Exec(ctx, `UPDATE pos.bills SET status='void' WHERE order_id=$1::bigint AND status='unpaid'`, oid); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE pos.bills SET status='void' WHERE order_id=$1::bigint AND status='unpaid' AND deleted_at IS NULL`, oid); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE pos.kots SET status='cancelled' WHERE order_id=$1::bigint AND status IN ('pending_approval','new','preparing','ready')`, oid); err != nil {
@@ -620,7 +628,7 @@ func (h *Handler) Merge(w http.ResponseWriter, r *http.Request) {
 	}{
 		{`UPDATE pos.order_items SET order_id=$1::bigint WHERE order_id=$2::bigint`, []any{oid, in.FromOrderID}},
 		{`UPDATE pos.kots SET order_id=$1::bigint WHERE order_id=$2::bigint`, []any{oid, in.FromOrderID}},
-		{`UPDATE pos.bills SET status='void' WHERE order_id=$1::bigint AND status='unpaid'`, []any{in.FromOrderID}},
+		{`UPDATE pos.bills SET status='void' WHERE order_id=$1::bigint AND status='unpaid' AND deleted_at IS NULL`, []any{in.FromOrderID}},
 		{`UPDATE pos.orders SET status='cancelled', closed_at=now(), notes=COALESCE(notes||E'\n','')||'merged into another table' WHERE id=$1::bigint`, []any{in.FromOrderID}},
 		{`UPDATE pos.orders SET status='open', bill_requested_at=NULL WHERE id=$1::bigint`, []any{oid}},
 	} {

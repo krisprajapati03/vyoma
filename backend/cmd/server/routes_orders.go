@@ -35,6 +35,11 @@ func registerOrders(r chi.Router, d *Deps) {
 	r.With(auth.Perm("bill.generate")).Post("/bills/{id}/pay", o.Pay)
 	r.With(auth.AnyPerm("bill.generate", "bill.reprint")).Post("/bills/{id}/share", o.ShareBill) // link for WhatsApp
 
+	// bill deletion + resequencing (owner only; the routes 403 unless the CRM has turned this on)
+	r.With(auth.Perm("bill.delete")).Delete("/bills/{id}", o.DeleteBill)
+	r.With(auth.Perm("bill.resequence")).Get("/bills/resequence/preview", o.ResequencePreview)
+	r.With(auth.Perm("bill.resequence")).Post("/bills/resequence/run", o.ResequenceRun)
+
 	// cash shifts (cashier)
 	r.With(auth.Perm("shift.manage")).Get("/shifts/current", o.CurrentShift)
 	r.With(auth.Perm("shift.manage")).Post("/shifts/open", o.OpenShift)

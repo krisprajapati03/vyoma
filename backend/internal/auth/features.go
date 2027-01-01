@@ -141,6 +141,35 @@ func FeatureMap(ctx context.Context, db *pgxpool.Pool, brandID string, codes ...
 	return out
 }
 
+// billResequencePerms are the POS permissions that only work once a CRM administrator has turned
+// Bill Resequencing on for that one restaurant (core.brands.bill_resequencing_enabled). Unlike the
+// sellable plan modules above, this is a direct per-restaurant admin switch, off by default and never
+// implied by "no plan assigned" (a brand with no subscription is otherwise unlimited).
+var billResequencePerms = map[string]bool{"bill.delete": true, "bill.resequence": true}
+
+// BillResequencingOn reads the brand's own switch. It fails CLOSED: any database hiccup, or a brand
+// that does not exist, leaves the feature off, because it gates a financially sensitive capability.
+func BillResequencingOn(ctx context.Context, db *pgxpool.Pool, brandID string) bool {
+	var on bool
+	_ = db.QueryRow(ctx, `SELECT bill_resequencing_enabled FROM core.brands WHERE id=$1::bigint`, brandID).Scan(&on)
+	return on
+}
+
+// stripBillResequencing removes bill.delete / bill.resequence from a permission list when the
+// restaurant's switch is off, so the routes and the apps' menus agree with no extra wiring.
+func stripBillResequencing(perms []string, on bool) []string {
+	if on {
+		return perms
+	}
+	out := make([]string, 0, len(perms))
+	for _, p := range perms {
+		if !billResequencePerms[p] {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // RequireFeature blocks a whole group of routes when the plan does not include the feature.
 func RequireFeature(db *pgxpool.Pool, code string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {

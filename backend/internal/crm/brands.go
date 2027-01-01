@@ -116,9 +116,10 @@ func (h *Handler) GetBrand(w http.ResponseWriter, r *http.Request) {
 	var leadID *string
 	var leadName string
 	var maxOutlets, maxUsers *int
-	var showFoodType bool
+	var showFoodType, billResequencing bool
 	businessType := "restaurant"
-	_ = h.DB.QueryRow(ctx, `SELECT show_food_type, business_type FROM core.brands WHERE id=$1::bigint`, id).Scan(&showFoodType, &businessType)
+	_ = h.DB.QueryRow(ctx, `SELECT show_food_type, business_type, bill_resequencing_enabled FROM core.brands WHERE id=$1::bigint`, id).
+		Scan(&showFoodType, &businessType, &billResequencing)
 	err := h.DB.QueryRow(ctx, `
 		SELECT b.id::text, b.name, COALESCE(b.legal_name,''), COALESCE(b.owner_name,''), COALESCE(b.phone,''), COALESCE(b.email,''),
 		       b.is_active, b.created_at,
@@ -196,7 +197,7 @@ func (h *Handler) GetBrand(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{
 		"brand": b, "legal_name": legal, "lead_id": leadID, "lead_name": leadName,
 		"max_outlets": maxOutlets, "max_users": maxUsers, "show_food_type": showFoodType,
-		"business_type": businessType,
+		"business_type": businessType, "bill_resequencing_enabled": billResequencing,
 		"outlets": outlets, "subscriptions": subs, "staff_by_role": roleCounts, "open_tickets": openTickets,
 	})
 }
@@ -288,6 +289,37 @@ func (h *Handler) SetBrandActive(w http.ResponseWriter, r *http.Request) {
 	}
 	h.auditNow(r, action, "brand", id, map[string]any{"reason": in.Reason})
 	httpx.JSON(w, http.StatusOK, map[string]bool{"is_active": *in.IsActive})
+}
+
+// SetBillResequencing is a separate switch from ordinary brand edits (gated by its own permission,
+// held only by super_admin): it turns Bill Deletion & Resequencing on or off for ONE restaurant.
+// Off is the default for every brand, old or new; turning it on here never touches any other brand.
+func (h *Handler) SetBillResequencing(w http.ResponseWriter, r *http.Request) {
+	id, ok := httpx.ID(w, r, "id")
+	if !ok {
+		return
+	}
+	var in struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if !httpx.Decode(w, r, &in) {
+		return
+	}
+	if in.Enabled == nil {
+		bad(w, "say whether bill resequencing should be on or off")
+		return
+	}
+	tag, err := h.DB.Exec(r.Context(), `UPDATE core.brands SET bill_resequencing_enabled=$2 WHERE id=$1::bigint`, id, *in.Enabled)
+	if err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		httpx.Error(w, http.StatusNotFound, "not found")
+		return
+	}
+	h.auditNow(r, "brand.bill_resequencing", "brand", id, map[string]any{"enabled": *in.Enabled})
+	httpx.JSON(w, http.StatusOK, map[string]bool{"bill_resequencing_enabled": *in.Enabled})
 }
 
 // ---------------- outlets ----------------

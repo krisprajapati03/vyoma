@@ -27,7 +27,9 @@ const (
 )
 
 // billWhere selects paid bills of one outlet ($1) whose paid_at falls on IST days $2..$3 (inclusive). Alias: b.
-const billWhere = ` b.outlet_id = $1::bigint AND b.status = 'paid'
+// A deleted bill (bill_resequencing feature) is excluded: once deleted it must stop counting toward sales,
+// tax or cash figures, even though the row itself is kept forever for audit.
+const billWhere = ` b.outlet_id = $1::bigint AND b.status = 'paid' AND b.deleted_at IS NULL
 	AND b.paid_at >= (($2::date)::timestamp AT TIME ZONE 'Asia/Kolkata')
 	AND b.paid_at <  ((($3::date) + 1)::timestamp AT TIME ZONE 'Asia/Kolkata') `
 

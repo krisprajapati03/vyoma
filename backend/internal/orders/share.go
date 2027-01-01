@@ -37,9 +37,12 @@ func (h *Handler) ShareBill(w http.ResponseWriter, r *http.Request) {
 	fresh := base64.RawURLEncoding.EncodeToString(buf)
 	var token string
 	err := h.DB.QueryRow(r.Context(), `
-		UPDATE pos.bills SET share_token = COALESCE(share_token, $3) WHERE id=$1::bigint AND outlet_id=$2::bigint AND status <> 'void'
+		UPDATE pos.bills SET share_token = COALESCE(share_token, $3) WHERE id=$1::bigint AND outlet_id=$2::bigint AND status <> 'void' AND deleted_at IS NULL
 		RETURNING share_token`, id, outlet, fresh).Scan(&token)
-	if err != nil {
+	if err == pgx.ErrNoRows {
+		httpx.Error(w, http.StatusNotFound, "bill not found")
+		return
+	} else if err != nil {
 		httpx.Fail(w, err)
 		return
 	}
@@ -157,7 +160,7 @@ func (h *Handler) PublicBill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var billID, outletID string
-	err := h.DB.QueryRow(r.Context(), `SELECT id::text, outlet_id::text FROM pos.bills WHERE share_token=$1 AND status <> 'void'`, token).Scan(&billID, &outletID)
+	err := h.DB.QueryRow(r.Context(), `SELECT id::text, outlet_id::text FROM pos.bills WHERE share_token=$1 AND status <> 'void' AND deleted_at IS NULL`, token).Scan(&billID, &outletID)
 	if err == pgx.ErrNoRows {
 		http.NotFound(w, r)
 		return

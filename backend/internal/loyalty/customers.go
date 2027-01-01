@@ -327,7 +327,7 @@ func (h *Handler) Detach(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, err)
 		return
 	}
-	if _, err := tx.Exec(r.Context(), `UPDATE pos.bills SET loyalty_points=0, loyalty_amount=0 WHERE order_id=$1::bigint AND status='unpaid' AND loyalty_points > 0`, oid); err != nil {
+	if _, err := tx.Exec(r.Context(), `UPDATE pos.bills SET loyalty_points=0, loyalty_amount=0 WHERE order_id=$1::bigint AND status='unpaid' AND deleted_at IS NULL AND loyalty_points > 0`, oid); err != nil {
 		httpx.Fail(w, err)
 		return
 	}

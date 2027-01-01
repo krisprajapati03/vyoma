@@ -93,6 +93,18 @@ async function setOutletStatus() {
 const askOutlet = (outlet, status) => { reason.value = ''; outletStatus.value = { outlet, status } }
 const askBrand = (active) => { reason.value = ''; brandConfirm.value = active }
 
+// ----- bill deletion & resequencing (a separate, more sensitive switch than ordinary brand edits)
+const billResequenceConfirm = ref(null) // true/false while confirming, else null
+async function setBillResequencing() {
+  busy.value = true
+  try {
+    await api(`/crm/brands/${id}/bill-resequencing`, { method: 'POST', body: { enabled: billResequenceConfirm.value } })
+    toast.ok(billResequenceConfirm.value ? 'Bill resequencing turned on for this restaurant' : 'Bill resequencing turned off for this restaurant')
+    billResequenceConfirm.value = null
+    await load()
+  } catch (e) { toast.error(e.message) } finally { busy.value = false }
+}
+
 // ----- restaurant users (password / PIN reset)
 const users = ref(null)
 const usersLoading = ref(false)
@@ -192,6 +204,18 @@ async function copy(t) { toast.show((await copyText(t)) ? 'Copied' : 'Could not 
             <span v-else-if="!m.core" class="badge">{{ m.on ? 'On' : 'Off' }}</span>
           </div>
         </div>
+      </div>
+
+      <!-- bill deletion & resequencing: separate, more sensitive than the modules above -->
+      <div v-if="auth.can('brands.bill_resequencing')" class="card pad stack">
+        <div class="row wrap">
+          <h3>Bill deletion & resequencing</h3>
+          <span class="badge" :class="{ solid: d.bill_resequencing_enabled }">{{ d.bill_resequencing_enabled ? 'On' : 'Off' }}</span>
+          <span class="spacer" />
+          <button v-if="d.bill_resequencing_enabled" class="btn btn-outline btn-sm" @click="billResequenceConfirm = false">Turn off</button>
+          <button v-else class="btn btn-sm" @click="billResequenceConfirm = true">Turn on</button>
+        </div>
+        <p class="small muted">Lets the owner delete an eligible bill and renumber (backfill) the restaurant's internal bill sequence. Off by default for every restaurant; the legal tax invoice number is never changed by this. Turning it on here affects only {{ b.name }}.</p>
       </div>
 
       <!-- who can do what -->
@@ -356,6 +380,15 @@ async function copy(t) { toast.show((await copyText(t)) ? 'Copied' : 'Could not 
         <label class="field"><span class="label">Reason (optional)</span><input v-model="reason" class="input" maxlength="300" /></label>
       </div>
       <template #footer><button class="btn btn-outline" @click="brandConfirm = null">Cancel</button><button class="btn" :disabled="busy" @click="setBrandActive">Confirm</button></template>
+    </Modal>
+
+    <!-- confirm bill resequencing switch -->
+    <Modal v-if="billResequenceConfirm !== null" :title="(billResequenceConfirm ? 'Turn on' : 'Turn off') + ' bill resequencing'" @close="billResequenceConfirm = null">
+      <div class="stack">
+        <p v-if="billResequenceConfirm">{{ b.name }}'s owner will be able to delete an eligible bill and run backfill to renumber the restaurant's internal bill sequence. The legal tax invoice number is never changed. This affects only this restaurant.</p>
+        <p v-else>{{ b.name }}'s owner loses access to bill deletion and resequencing. Numbers already assigned are kept as they are.</p>
+      </div>
+      <template #footer><button class="btn btn-outline" @click="billResequenceConfirm = null">Cancel</button><button class="btn" :disabled="busy" @click="setBillResequencing">Confirm</button></template>
     </Modal>
 
     <!-- restaurant staff logins -->

@@ -37,7 +37,7 @@ fresh() {
 }
 
 bad=0
-for s in ${@:-rbac orders features inventory hr reports crm plans}; do
+for s in ${@:-rbac orders features inventory hr reports crm plans bill_resequencing}; do
   fresh
   if [ "$s" = reports ]; then
     docker exec -i pos_postgres psql -U pos -d $DB -q -v ON_ERROR_STOP=1 < scripts/reports_fixtures.sql >/dev/null 2>&1

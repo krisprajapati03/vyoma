@@ -48,6 +48,7 @@ func registerCRM(r chi.Router, d *Deps) {
 	r.With(req("brands.view")).Get("/crm/brands/{id}/overview", h.BrandOverview)
 	r.With(req("brands.write")).Put("/crm/brands/{id}", h.UpdateBrand)
 	r.With(req("brands.status")).Post("/crm/brands/{id}/status", h.SetBrandActive)
+	r.With(req("brands.bill_resequencing")).Post("/crm/brands/{id}/bill-resequencing", h.SetBillResequencing)
 	r.With(req("outlets.write")).Post("/crm/brands/{id}/outlets", h.AddOutlet)
 	r.With(req("outlets.write")).Put("/crm/outlets/{id}", h.UpdateOutlet)
 	r.With(req("outlets.status")).Post("/crm/outlets/{id}/status", h.SetOutletStatus)

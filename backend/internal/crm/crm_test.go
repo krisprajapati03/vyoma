@@ -12,17 +12,21 @@ func TestPerms(t *testing.T) {
 	}{
 		{"super_admin", "team.manage", true},
 		{"super_admin", "nonsense", false},
+		{"super_admin", "brands.bill_resequencing", true},
 		{"sales", "leads.write", true},
 		{"sales", "subscriptions.trial", true},
 		{"sales", "subscriptions.write", false},
 		{"sales", "invoices.view", false},
+		{"sales", "brands.bill_resequencing", false}, // sales may edit a brand, but never this switch
 		{"support", "users.reset", true},
 		{"support", "subscriptions.extend", true},
 		{"support", "leads.view", false},
 		{"support", "payments.write", false},
+		{"support", "brands.bill_resequencing", false},
 		{"finance", "payments.write", true},
 		{"finance", "plans.write", false},
 		{"finance", "tickets.view", false},
+		{"finance", "brands.bill_resequencing", false},
 		{"unknown", "dashboard.view", false},
 	}
 	for _, c := range cases {

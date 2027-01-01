@@ -35,6 +35,9 @@ var allPerms = []string{
 	"leads.view", "leads.write",
 	"onboarding.create",
 	"brands.view", "brands.write", "brands.status", "outlets.write", "outlets.status",
+	// bill deletion + resequencing is a separate, more sensitive switch than ordinary brand edits:
+	// only super_admin holds it (not given to any role in rolePerms above)
+	"brands.bill_resequencing",
 	"plans.view", "plans.write",
 	"subscriptions.view", "subscriptions.trial", "subscriptions.write", "subscriptions.extend",
 	"invoices.view", "invoices.write", "payments.write",
