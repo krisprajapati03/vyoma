@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -230,28 +231,73 @@ type listRow struct {
 	BillDeleted bool      `json:"bill_deleted"`
 }
 
-// List is the manager's order history (Admin app). Filters: from, to (YYYY-MM-DD, India time), status, q.
+// parseAmountRange parses optional paise bounds from query params; "" means no bound. ok is false
+// only when a non-empty value isn't a valid non-negative whole number.
+func parseAmountRange(minStr, maxStr string) (minAmt, maxAmt *int64, ok bool) {
+	parse := func(s string) (*int64, bool) {
+		if s == "" {
+			return nil, true
+		}
+		n, err := strconv.ParseInt(s, 10, 64)
+		if err != nil || n < 0 {
+			return nil, false
+		}
+		return &n, true
+	}
+	var okMin, okMax bool
+	minAmt, okMin = parse(minStr)
+	maxAmt, okMax = parse(maxStr)
+	return minAmt, maxAmt, okMin && okMax
+}
+
+// List is the manager's order history (Admin app): every order of the outlet, newest first, no date
+// filter - paged 50 at a time. Other filters: status, q (invoice / table / order #), type (dine_in /
+// takeaway / delivery / qr), staff (a created_by name), min_amount / max_amount (paise), page (1-based).
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	from, to := q.Get("from"), q.Get("to")
-	if from == "" {
-		from = today()
-	}
-	if to == "" {
-		to = from
-	}
-	for _, d := range []string{from, to} {
-		if _, err := time.Parse("2006-01-02", d); err != nil {
-			httpx.Error(w, http.StatusBadRequest, "dates must look like 2026-04-01")
-			return
-		}
-	}
 	status := q.Get("status")
 	if status != "" && status != "open" && status != "billed" && status != "paid" && status != "cancelled" {
 		httpx.Error(w, http.StatusBadRequest, "invalid status")
 		return
 	}
 	search := strings.TrimSpace(q.Get("q"))
+	orderType := q.Get("type")
+	staff := strings.TrimSpace(q.Get("staff"))
+	minAmt, maxAmt, ok := parseAmountRange(q.Get("min_amount"), q.Get("max_amount"))
+	if !ok {
+		httpx.Error(w, http.StatusBadRequest, "min_amount / max_amount must be whole numbers of paise")
+		return
+	}
+	page, _ := strconv.Atoi(q.Get("page"))
+	if page < 1 {
+		page = 1
+	}
+	const pageSize = 50
+	outlet := outletOf(r)
+
+	const filterSQL = `
+		  AND ($2 = '' OR o.status = $2)
+		  AND ($3 = '' OR b.invoice_no ILIKE '%'||$3||'%' OR t.name ILIKE '%'||$3||'%' OR o.order_no::text = $3)
+		  AND ($4 = '' OR (CASE WHEN o.source = 'qr' THEN 'qr' ELSE o.order_type END) = $4)
+		  AND ($5 = '' OR u.name = $5)
+		  AND ($6::bigint IS NULL OR COALESCE(b.grand_total, COALESCE((SELECT sum(quantity*unit_price) FROM pos.order_items i WHERE i.order_id=o.id AND i.status='active'),0)) >= $6::bigint)
+		  AND ($7::bigint IS NULL OR COALESCE(b.grand_total, COALESCE((SELECT sum(quantity*unit_price) FROM pos.order_items i WHERE i.order_id=o.id AND i.status='active'),0)) <= $7::bigint)`
+	args := []any{outlet, status, search, orderType, staff, minAmt, maxAmt}
+
+	var total int
+	if err := h.DB.QueryRow(r.Context(), `
+		SELECT count(*)
+		FROM pos.orders o
+		LEFT JOIN catalog.dining_tables t ON t.id=o.table_id
+		LEFT JOIN LATERAL (
+			SELECT invoice_no, grand_total FROM pos.bills WHERE order_id=o.id AND status <> 'void' ORDER BY created_at DESC LIMIT 1
+		) b ON true
+		LEFT JOIN core.users u ON u.id=o.created_by
+		WHERE o.outlet_id=$1::bigint`+filterSQL, args...).Scan(&total); err != nil {
+		httpx.Fail(w, err)
+		return
+	}
+
 	rows, err := h.DB.Query(r.Context(), `
 		SELECT o.id::text, o.order_type, o.order_no, COALESCE(t.name,''), o.source, o.status, o.created_at,
 		       COALESCE(b.invoice_no,''), COALESCE(b.grand_total, COALESCE((SELECT sum(quantity*unit_price) FROM pos.order_items i WHERE i.order_id=o.id AND i.status='active'),0)),
@@ -265,10 +311,9 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 			WHERE order_id=o.id AND status <> 'void' ORDER BY created_at DESC LIMIT 1
 		) b ON true
 		LEFT JOIN core.users u ON u.id=o.created_by
-		WHERE o.outlet_id=$1::bigint AND (o.created_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date
-		  AND ($4 = '' OR o.status = $4)
-		  AND ($5 = '' OR b.invoice_no ILIKE '%'||$5||'%' OR t.name ILIKE '%'||$5||'%' OR o.order_no::text = $5)
-		ORDER BY o.created_at DESC LIMIT 200`, outletOf(r), from, to, status, search)
+		WHERE o.outlet_id=$1::bigint`+filterSQL+`
+		ORDER BY o.created_at DESC LIMIT $8 OFFSET $9`,
+		append(args, pageSize, (page-1)*pageSize)...)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -287,7 +332,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		l.Label = label(l.Type, tname, no)
 		out = append(out, l)
 	}
-	httpx.JSON(w, http.StatusOK, out)
+	httpx.JSON(w, http.StatusOK, map[string]any{"rows": out, "total": total, "page": page, "page_size": pageSize})
 }
 
 // ======================= changes to a running order =======================

@@ -6,6 +6,6 @@ export default {
     { path: 'customers', component: () => import('@/admin/views/loyalty/CustomersView.vue'), meta: { perm } },
   ],
   nav: [
-    { to: '/customers', label: 'Customers', perm, group: 'Back office' },
+    { to: '/customers', label: 'Customers', perm, group: 'Operations' },
   ],
 }

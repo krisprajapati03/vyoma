@@ -125,7 +125,6 @@ has "the answer carries a cancel slip for printing" '"cancel_slip"'
 call $WAITER GET /tables; node -e "const t=JSON.parse(require('fs').readFileSync('.oc_out','utf8'));process.exit(t.filter(x=>x.name.startsWith('OT')&&x.status!=='free').length===0?0:1)" && ok "all test tables free" || bad "tables left busy"
 expect "manager sees order history" 200 $MANAGER GET "/orders"
 has "history lists invoice" "$INV"
-expect "bad date refused" 400 $MANAGER GET "/orders?from=nope"
 
 echo "== bill search (cashier) and active-order fields =="
 expect "cashier finds the bill by invoice no" 200 $CASHIER GET "/bills/find?q=$(node -e "console.log(encodeURIComponent('$INV'))")"

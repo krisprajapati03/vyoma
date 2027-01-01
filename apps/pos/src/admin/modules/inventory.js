@@ -1,6 +1,6 @@
 // "inventory" module for the Admin app: stock, purchases, suppliers, recipes, stock history.
 const perm = 'inventory.manage'
-const group = 'Back office'
+const group = 'Inventory'
 
 export default {
   routes: [

@@ -14,22 +14,38 @@ const bell = ref(null)
 // the menu only lists pages this user is allowed to open
 const base = [
   { to: '/', label: 'Dashboard', exact: true },
-  { to: '/categories', label: 'Categories', perm: 'menu.manage', group: 'Setup' },
-  { to: '/items', label: 'Menu items', perm: 'menu.manage', group: 'Setup' },
-  { to: '/addons', label: 'Add-ons', perm: 'menu.manage', group: 'Setup' },
-  { to: '/tables', label: 'Tables', perm: 'table.manage', group: 'Setup' },
-  { to: '/staff', label: 'Staff', perm: 'staff.manage', group: 'Setup' },
-  { to: '/settings', label: 'Outlet & GST', perm: 'settings.manage', group: 'Setup' },
+  { to: '/categories', label: 'Categories', perm: 'menu.manage', group: 'Menu' },
+  { to: '/items', label: 'Menu items', perm: 'menu.manage', group: 'Menu' },
+  { to: '/addons', label: 'Add-ons', perm: 'menu.manage', group: 'Menu' },
+  { to: '/tables', label: 'Tables', perm: 'table.manage', group: 'Operations' },
+  { to: '/staff', label: 'Staff', perm: 'staff.manage', group: 'Staff & Payroll' },
+  { to: '/settings', label: 'Outlet & GST', perm: 'settings.manage', group: 'Reports & Settings' },
 ]
-// module menus (orders, inventory, hr, reports) come from src/modules/*.js
+// module menus (orders, inventory, hr, reports, loyalty) come from src/admin/modules/*.js
 const nav = [...base, ...moduleNav]
-const links = computed(() => {
-  const order = [undefined, 'Operations', 'Setup', 'Back office', 'Insights']
-  const rank = (g) => { const i = order.indexOf(g); return i < 0 ? order.length : i }
-  return nav.filter((n) => !n.perm || auth.can(n.perm)).map((n, i) => ({ n, i })).sort((x, y) => rank(x.n.group) - rank(y.n.group) || x.i - y.i).map((x) => x.n)
-})
+// 5 modules, always in this order; a module that has no visible link (permissions) just doesn't show
+const moduleOrder = ['Menu', 'Operations', 'Inventory', 'Staff & Payroll', 'Reports & Settings']
+const links = computed(() => nav.filter((n) => !n.perm || auth.can(n.perm)))
+const standalone = computed(() => links.value.filter((l) => !l.group))
+const modules = computed(() => moduleOrder.map((name) => ({ name, links: links.value.filter((l) => l.group === name) })).filter((m) => m.links.length))
 const isActive = (l) => (l.exact ? route.path === l.to : route.path === l.to || route.path.startsWith(l.to + '/'))
-watch(() => route.path, () => { open.value = false })
+
+// the module containing the current page starts (and stays) expanded; others open only on click
+function groupFor(path) {
+  const hit = nav.find((n) => n.group && (path === n.to || path.startsWith(n.to + '/')))
+  return hit?.group
+}
+const openModules = ref(new Set([groupFor(route.path)].filter(Boolean)))
+function toggleModule(name) {
+  const s = new Set(openModules.value)
+  s.has(name) ? s.delete(name) : s.add(name)
+  openModules.value = s
+}
+watch(() => route.path, (p) => {
+  open.value = false
+  const g = groupFor(p)
+  if (g && !openModules.value.has(g)) openModules.value = new Set([...openModules.value, g])
+})
 </script>
 
 <template>
@@ -44,7 +60,17 @@ watch(() => route.path, () => { open.value = false })
     <div class="body">
       <div v-if="open" class="scrim" @click="open = false" />
       <aside class="side" :class="{ open }">
-        <template v-for="(l, i) in links" :key="l.to"><div v-if="l.group && l.group !== links[i - 1]?.group" class="grp">{{ l.group }}</div><router-link :to="l.to" class="nav" :class="{ on: isActive(l) }">{{ l.label }}</router-link></template>
+        <router-link v-for="l in standalone" :key="l.to" :to="l.to" class="nav" :class="{ on: isActive(l) }">{{ l.label }}</router-link>
+
+        <div v-for="m in modules" :key="m.name" class="modgrp">
+          <button type="button" class="modhead" :class="{ on: m.links.some(isActive) }" @click="toggleModule(m.name)">
+            <span class="grow">{{ m.name }}</span>
+            <span class="caret" :class="{ openc: openModules.has(m.name) }">⌄</span>
+          </button>
+          <div v-if="openModules.has(m.name)" class="modbody">
+            <router-link v-for="l in m.links" :key="l.to" :to="l.to" class="nav sub" :class="{ on: isActive(l) }">{{ l.label }}</router-link>
+          </div>
+        </div>
       </aside>
       <main class="main"><router-view /></main>
     </div>
@@ -64,10 +90,21 @@ watch(() => route.path, () => { open.value = false })
   width: 220px; flex-shrink: 0; padding: 12px; display: flex; flex-direction: column; gap: 4px;
   background: var(--c-surface); border-right: 1px solid var(--c-border); overflow: auto;
 }
-.grp { margin: 10px 12px 2px; font-size: 11px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; color: var(--c-text-faint); }
 .nav { padding: 10px 12px; border-radius: 10px; text-decoration: none; font-weight: 600; color: var(--c-text-muted); }
 .nav:hover { background: var(--c-hover); color: var(--c-text); }
 .nav.on { background: var(--c-active); color: var(--c-on-active); }
+.modgrp { display: flex; flex-direction: column; margin-top: 4px; }
+.modhead {
+  all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: 6px; width: 100%;
+  padding: 10px 12px; border-radius: 10px; font-size: 11px; font-weight: 700; letter-spacing: .6px;
+  text-transform: uppercase; color: var(--c-text-muted);
+}
+.modhead:hover { background: var(--c-hover); color: var(--c-text); }
+.modhead .grow { flex: 1; min-width: 0; }
+.modhead .caret { flex-shrink: 0; font-size: 10px; opacity: .7; transition: transform .15s; }
+.modhead .caret.openc { transform: rotate(180deg); }
+.modbody { display: flex; flex-direction: column; gap: 2px; }
+.nav.sub { font-size: 13px; padding: 8px 12px 8px 22px; }
 .main { flex: 1; min-width: 0; overflow: auto; padding-bottom: env(safe-area-inset-bottom); }
 .scrim { display: none; }
 
@@ -133,6 +170,7 @@ watch(() => route.path, () => { open.value = false })
 
   /* side menu */
   .admin-shell .nav { padding: 8px 10px; }
-  .admin-shell .grp { margin: 6px 10px 0; }
+  .admin-shell .nav.sub { padding: 7px 10px 7px 18px; }
+  .admin-shell .modhead { padding: 8px 10px; }
 }
 </style>

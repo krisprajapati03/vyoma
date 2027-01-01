@@ -3,6 +3,7 @@ package orders
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/crew/online-pos/backend/internal/httpx"
@@ -29,10 +30,50 @@ func (h *Handler) requireBillResequencing(w http.ResponseWriter, r *http.Request
 
 // ======================= delete a bill =======================
 
-// DeleteBill soft-deletes one bill: the invoice number, amounts, tax fields and payments are kept
-// forever (the statutory record never changes), but it stops counting as a live bill. Needs
-// bill.delete, which only exists while the restaurant's Bill Resequencing switch is on.
-// Eligible: a bill of a billed or paid order (not open, not already void, not already deleted).
+// deleteBillTx hard-deletes one bill inside an already-open transaction: the row itself is removed
+// from pos.bills, which cascades to its payments and any loyalty.ledger entries earned or redeemed
+// against it (see migration 000016); nothing of it is left in the database, only the audit_logs
+// entry recorded below. Its number can then be reclaimed by running resequencing. Eligible: a bill
+// of a billed or paid order (not open, not void). Shared by DeleteBill (one bill) and
+// DeleteBillsBulk (many) so both check eligibility the same way and leave the same audit trail. A
+// validation failure comes back as a *UserError (see asUserError) the caller can show as-is; any
+// other error is a real DB problem.
+func deleteBillTx(ctx context.Context, tx pgx.Tx, outlet, brandID, userID, id, reason string) (orderID string, err error) {
+	var status, invoiceNo string
+	err = tx.QueryRow(ctx, `
+		SELECT order_id::text, status, invoice_no
+		FROM pos.bills WHERE id=$1::bigint AND outlet_id=$2::bigint FOR UPDATE`, id, outlet).
+		Scan(&orderID, &status, &invoiceNo)
+	if err == pgx.ErrNoRows {
+		return "", userErr(http.StatusNotFound, "bill not found")
+	} else if err != nil {
+		return "", err
+	}
+	if status == "void" {
+		return "", userErr(http.StatusConflict, "a void bill cannot be deleted")
+	}
+	var ostatus string
+	err = tx.QueryRow(ctx, `SELECT status FROM pos.orders WHERE id=$1::bigint AND outlet_id=$2::bigint FOR UPDATE`, orderID, outlet).Scan(&ostatus)
+	if err == pgx.ErrNoRows {
+		return "", userErr(http.StatusNotFound, "order not found")
+	} else if err != nil {
+		return "", err
+	}
+	if ostatus != "billed" && ostatus != "paid" {
+		return "", userErr(http.StatusConflict, "only a billed or paid order's bill can be deleted")
+	}
+
+	// recorded before the row disappears, so the audit trail keeps the invoice number the bill had
+	audit(ctx, tx, brandID, outlet, userID, "bill.delete", "bill", id,
+		map[string]any{"reason": reason, "order_id": orderID, "invoice_no": invoiceNo, "order_status": ostatus})
+	if _, err := tx.Exec(ctx, `DELETE FROM pos.bills WHERE id=$1::bigint`, id); err != nil {
+		return "", err
+	}
+	return orderID, nil
+}
+
+// DeleteBill hard-deletes one bill. Needs bill.delete, which only exists while the restaurant's
+// Bill Resequencing switch is on.
 func (h *Handler) DeleteBill(w http.ResponseWriter, r *http.Request) {
 	id, ok := httpx.ID(w, r, "id")
 	if !ok {
@@ -55,51 +96,88 @@ func (h *Handler) DeleteBill(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(r.Context())
 
-	var orderID, status, invoiceNo string
-	var alreadyDeleted bool
-	err = tx.QueryRow(r.Context(), `
-		SELECT order_id::text, status, invoice_no, deleted_at IS NOT NULL
-		FROM pos.bills WHERE id=$1::bigint AND outlet_id=$2::bigint FOR UPDATE`, id, outlet).
-		Scan(&orderID, &status, &invoiceNo, &alreadyDeleted)
-	if err == pgx.ErrNoRows {
-		httpx.Error(w, http.StatusNotFound, "bill not found")
-		return
-	} else if err != nil {
-		httpx.Fail(w, err)
-		return
-	}
-	if alreadyDeleted {
-		httpx.Error(w, http.StatusConflict, "this bill is already deleted")
-		return
-	}
-	if status == "void" {
-		httpx.Error(w, http.StatusConflict, "a void bill cannot be deleted")
-		return
-	}
-	_, ostatus, err := lockOrder(r, tx, orderID)
+	orderID, err := deleteBillTx(r.Context(), tx, outlet, c.BrandID, c.Subject, id, reason)
 	if err != nil {
 		h.fail(w, err)
 		return
 	}
-	if ostatus != "billed" && ostatus != "paid" {
-		httpx.Error(w, http.StatusConflict, "only a billed or paid order's bill can be deleted")
-		return
-	}
-
-	if _, err := tx.Exec(r.Context(), `
-		UPDATE pos.bills SET deleted_at=now(), deleted_by=$2::bigint, delete_reason=$3 WHERE id=$1::bigint`,
-		id, c.Subject, reason); err != nil {
-		httpx.Fail(w, err)
-		return
-	}
-	audit(r.Context(), tx, c.BrandID, outlet, c.Subject, "bill.delete", "bill", id,
-		map[string]any{"reason": reason, "order_id": orderID, "invoice_no": invoiceNo, "order_status": ostatus})
 	if err := tx.Commit(r.Context()); err != nil {
 		httpx.Fail(w, err)
 		return
 	}
 	h.N.Event(outlet, nil, "bill.deleted", map[string]any{"bill_id": id, "order_id": orderID})
 	httpx.JSON(w, http.StatusOK, map[string]any{"id": id, "deleted": true})
+}
+
+// DeleteBillsBulk hard-deletes many bills at once, one reason for all of them. Each bill gets its
+// own transaction, so one ineligible bill in the batch does not block the rest; the response lists
+// exactly what happened to each id. Needs bill.delete, same as DeleteBill.
+func (h *Handler) DeleteBillsBulk(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		IDs    []string `json:"ids"`
+		Reason string   `json:"reason"`
+	}
+	if !httpx.Decode(w, r, &in) {
+		return
+	}
+	in.Reason = strings.TrimSpace(in.Reason)
+	if len(in.Reason) < 3 || len(in.Reason) > 200 {
+		httpx.Error(w, http.StatusBadRequest, "write a short reason (3 to 200 characters)")
+		return
+	}
+	if len(in.IDs) == 0 {
+		httpx.Error(w, http.StatusBadRequest, "choose at least one bill")
+		return
+	}
+	if len(in.IDs) > 200 {
+		httpx.Error(w, http.StatusBadRequest, "too many bills at once (up to 200)")
+		return
+	}
+	for _, id := range in.IDs {
+		if !httpx.IsID(id) {
+			httpx.Error(w, http.StatusBadRequest, "invalid bill id")
+			return
+		}
+	}
+	c := claims(r)
+	outlet := outletOf(r)
+	if !h.requireBillResequencing(w, r) {
+		return
+	}
+
+	type result struct {
+		ID      string `json:"id"`
+		Deleted bool   `json:"deleted"`
+		Error   string `json:"error,omitempty"`
+	}
+	results := make([]result, 0, len(in.IDs))
+	deleted := 0
+	for _, id := range in.IDs {
+		orderID, err := func() (string, error) {
+			tx, err := h.DB.Begin(r.Context())
+			if err != nil {
+				return "", err
+			}
+			defer tx.Rollback(r.Context())
+			orderID, err := deleteBillTx(r.Context(), tx, outlet, c.BrandID, c.Subject, id, in.Reason)
+			if err != nil {
+				return "", err
+			}
+			return orderID, tx.Commit(r.Context())
+		}()
+		if err != nil {
+			msg := "could not delete this bill"
+			if ue, ok := asUserError(err); ok {
+				msg = ue.Msg
+			}
+			results = append(results, result{ID: id, Deleted: false, Error: msg})
+			continue
+		}
+		deleted++
+		results = append(results, result{ID: id, Deleted: true})
+		h.N.Event(outlet, nil, "bill.deleted", map[string]any{"bill_id": id, "order_id": orderID})
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"deleted": deleted, "count": len(in.IDs), "results": results})
 }
 
 // ======================= resequencing (backfill) =======================

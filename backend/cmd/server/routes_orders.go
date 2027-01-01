@@ -36,6 +36,7 @@ func registerOrders(r chi.Router, d *Deps) {
 
 	// bill deletion + resequencing (owner only; the routes 403 unless the CRM has turned this on)
 	r.With(auth.Perm("bill.delete")).Delete("/bills/{id}", o.DeleteBill)
+	r.With(auth.Perm("bill.delete")).Post("/bills/delete-bulk", o.DeleteBillsBulk)
 	r.With(auth.Perm("bill.resequence")).Get("/bills/resequence/preview", o.ResequencePreview)
 	r.With(auth.Perm("bill.resequence")).Post("/bills/resequence/run", o.ResequenceRun)
 

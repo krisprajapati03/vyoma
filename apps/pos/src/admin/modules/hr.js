@@ -10,10 +10,10 @@ export default {
     { path: 'payroll/:id/payslip', component: () => import('@/admin/views/hr/PayslipView.vue'), meta: { perm: 'salary.manage' } },
   ],
   nav: [
-    { to: '/expenses', label: 'Expenses', perm: 'expense.manage', group: 'Back office' },
-    { to: '/employees', label: 'Employees', perm: 'hr.manage', group: 'Back office' },
-    { to: '/attendance', label: 'Attendance', perm: 'hr.manage', group: 'Back office' },
-    { to: '/advances', label: 'Advances', perm: 'salary.manage', group: 'Back office' },
-    { to: '/payroll', label: 'Payroll', perm: 'salary.manage', group: 'Back office' },
+    { to: '/expenses', label: 'Expenses', perm: 'expense.manage', group: 'Staff & Payroll' },
+    { to: '/employees', label: 'Employees', perm: 'hr.manage', group: 'Staff & Payroll' },
+    { to: '/attendance', label: 'Attendance', perm: 'hr.manage', group: 'Staff & Payroll' },
+    { to: '/advances', label: 'Advances', perm: 'salary.manage', group: 'Staff & Payroll' },
+    { to: '/payroll', label: 'Payroll', perm: 'salary.manage', group: 'Staff & Payroll' },
   ],
 }

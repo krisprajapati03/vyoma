@@ -370,22 +370,17 @@ func (h *Handler) Pay(w http.ResponseWriter, r *http.Request) {
 	var oid, status, dtype, customerID string
 	var dvalue, loyaltyPts, loyaltyAmt int64
 	var ts taxSettings
-	var deletedAt *time.Time
 	err = tx.QueryRow(r.Context(), `
 		SELECT b.order_id::text, b.status, COALESCE(b.discount_type,''), b.discount_value, b.loyalty_points, b.loyalty_amount,
 		       COALESCE((SELECT o.customer_id::text FROM pos.orders o WHERE o.id=b.order_id),''),
-		       b.tax_mode, b.price_mode, b.gst_rate_bp, b.service_charge_bp, b.deleted_at
+		       b.tax_mode, b.price_mode, b.gst_rate_bp, b.service_charge_bp
 		FROM pos.bills b WHERE b.id=$1::bigint AND b.outlet_id=$2::bigint FOR UPDATE`, bid, outlet).
-		Scan(&oid, &status, &dtype, &dvalue, &loyaltyPts, &loyaltyAmt, &customerID, &ts.TaxMode, &ts.PriceMode, &ts.RateBP, &ts.ServiceBP, &deletedAt)
+		Scan(&oid, &status, &dtype, &dvalue, &loyaltyPts, &loyaltyAmt, &customerID, &ts.TaxMode, &ts.PriceMode, &ts.RateBP, &ts.ServiceBP)
 	if errors.Is(err, pgx.ErrNoRows) {
 		httpx.Error(w, http.StatusNotFound, "bill not found")
 		return
 	} else if err != nil {
 		httpx.Fail(w, err)
-		return
-	}
-	if deletedAt != nil {
-		httpx.Error(w, http.StatusConflict, "this bill has been deleted and can no longer be paid")
 		return
 	}
 	if status != "unpaid" {

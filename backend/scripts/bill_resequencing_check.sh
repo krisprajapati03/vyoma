@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 : "${SEED_PASSWORD:?set it to the password used with cmd/seed, or run scripts/run_all_checks.sh}"
 # Bill Deletion & Automatic Bill Resequencing (backfill): a CRM-only, per-restaurant switch.
-# Off by default; only then can bills be soft-deleted and the internal bill sequence backfilled,
-# without ever touching the legal tax invoice number. Needs the API running and `go run ./cmd/seed`.
+# Off by default; only then can bills be hard-deleted (the row, its payments and any loyalty ledger
+# entries are removed for good) and the internal bill sequence backfilled, without ever touching the
+# legal tax invoice number of a bill that is still live. Needs the API running and `go run ./cmd/seed`.
 #   Usage: API=http://localhost:8090 bash scripts/bill_resequencing_check.sh
 B=${API:-http://localhost:8090}
 OUT=.brc_out
@@ -81,11 +82,12 @@ call $OWNER GET /tables
 TABLES=$(node -e "const t=JSON.parse(require('fs').readFileSync('$OUT','utf8')).filter(a=>a.name.startsWith('BR'));console.log(t.map(x=>x.id).join(' '))")
 call $CASHIER POST /shifts/open '{"opening_cash":0}' "$OUTLET" >/dev/null 2>&1 || true
 
-declare -a BILLID INVNO
+declare -a BILLID INVNO ORDID
 i=0
 for T in $TABLES; do
   i=$((i+1))
   call $CASHIER POST /orders/send "{\"table_id\":\"$T\",\"items\":[{\"item_id\":\"$ITEM\",\"qty\":1}]}" "$OUTLET"; ORD=$(jget id)
+  ORDID[$i]=$ORD
   call $CASHIER POST /orders/$ORD/bill '{}' "$OUTLET"
   BILLID[$i]=$(jget bill.id); INVNO[$i]=$(jget bill.invoice_no)
   SEQ=$(jget bill.bill_seq_no)
@@ -101,21 +103,22 @@ expect "a reason is required" 400 $OWNER DELETE /bills/${BILLID[2]} '{"reason":"
 expect "unknown bill is 404" 404 $OWNER DELETE /bills/999999999 '{"reason":"test"}' "$OUTLET"
 expect "owner deletes bill #2" 200 $OWNER DELETE /bills/${BILLID[2]} '{"reason":"duplicate entry, customer walked in twice"}' "$OUTLET"
 has "response confirms deletion" '"deleted":true'
-expect "deleting it again is refused (409)" 409 $OWNER DELETE /bills/${BILLID[2]} '{"reason":"again"}' "$OUTLET"
+expect "deleting it again is now just not found (row is gone)" 404 $OWNER DELETE /bills/${BILLID[2]} '{"reason":"again"}' "$OUTLET"
 expect "owner deletes bill #4" 200 $OWNER DELETE /bills/${BILLID[4]} '{"reason":"test order, not a real sale"}' "$OUTLET"
 
-echo "== the legal invoice number, amounts and payments are UNTOUCHED by a delete =="
-call $CASHIER GET /bills/${BILLID[2]} "" "$OUTLET"
-eq "deleted bill keeps its original invoice number" "$(jget bill.invoice_no)" "${INVNO[2]}"
-has "deleted bill still carries its payments" '"payments":\['
+echo "== a delete is HARD: the row, its invoice number and its payments are gone for good =="
+expect "the deleted bill can no longer be looked up at all" 404 $CASHIER GET /bills/${BILLID[2]} "" "$OUTLET"
+expect "...same for the other one" 404 $CASHIER GET /bills/${BILLID[4]} "" "$OUTLET"
+expect "its own invoice number can no longer be found by search either" 200 $CASHIER GET "/bills/find?q=${INVNO[2]}" "" "$OUTLET"
+hasnt "...it is simply not there" "${INVNO[2]}"
 
-echo "== order history shows the deletion but never loses the record =="
+echo "== order history no longer shows an invoice for an order whose bill was hard-deleted =="
 call $MANAGER GET "/orders?status=paid" "" "$OUTLET"
 node -e "
-const rows=JSON.parse(require('fs').readFileSync('$OUT','utf8'));
-const two=rows.find(r=>r.invoice_no==='${INVNO[2]}'), four=rows.find(r=>r.invoice_no==='${INVNO[4]}');
-process.exit(two&&four&&two.bill_deleted===true&&four.bill_deleted===true?0:1)
-" && ok "history flags both deleted bills, by their real invoice numbers" || bad "history did not flag the deletions"
+const rows=JSON.parse(require('fs').readFileSync('$OUT','utf8')).rows;
+const two=rows.find(r=>r.id==='${ORDID[2]}'), four=rows.find(r=>r.id==='${ORDID[4]}');
+process.exit(two&&four&&two.invoice_no===''&&four.invoice_no===''&&two.bill_deleted===false&&four.bill_deleted===false?0:1)
+" && ok "both orders still show up, now with no invoice number (the bill row is gone, not merely flagged)" || bad "order history still shows a trace of the deleted bill"
 
 echo "== preview: bills 1,3,5 should become 1,2,3; nothing is written yet =="
 expect "preview" 200 $OWNER GET /bills/resequence/preview "" $OUTLET
@@ -153,12 +156,12 @@ T6=$(node -e "console.log('${TABLES}'.split(' ')[0])")
 call $CASHIER POST /orders/send "{\"table_id\":\"$T6\",\"items\":[{\"item_id\":\"$ITEM\",\"qty\":1}]}" "$OUTLET"; O6=$(jget id)
 call $CASHIER POST /orders/$O6/bill '{}' "$OUTLET"; B6=$(jget bill.id); INV6=$(jget bill.invoice_no)
 expect "owner deletes the freshly billed (still unpaid) bill" 200 $OWNER DELETE /bills/$B6 '{"reason":"wrong table, redo"}' "$OUTLET"
-expect "a deleted bill can no longer be paid" 409 $CASHIER POST /bills/$B6/pay '{"payments":[{"method":"cash","amount":100}]}' "$OUTLET"
+expect "a deleted bill is simply gone, so paying it 404s now (not 409)" 404 $CASHIER POST /bills/$B6/pay '{"payments":[{"method":"cash","amount":100}]}' "$OUTLET"
 call $CASHIER POST /orders/$O6/bill '{}' "$OUTLET"; B6B=$(jget bill.id); INV6B=$(jget bill.invoice_no)
 [ "$B6B" != "$B6" ] && ok "billing the same order again makes a NEW bill row" || bad "same bill row reused after delete"
 [ "$INV6B" != "$INV6" ] && ok "...with its own new, never-reused invoice number ($INV6 -> $INV6B)" || bad "invoice number was reused"
 call $CASHIER POST /bills/$B6B/pay "{\"payments\":[{\"method\":\"cash\",\"amount\":$(jget bill.grand_total)}]}" "$OUTLET" 2>/dev/null
-call $CASHIER GET /bills/$B6 "" "$OUTLET"; eq "the deleted bill's own invoice number is still exactly as issued" "$(jget bill.invoice_no)" "$INV6"
+expect "the deleted bill's row is gone, old invoice number included" 404 $CASHIER GET /bills/$B6 "" "$OUTLET"
 
 echo "== a void bill cannot be deleted =="
 T7=$(node -e "console.log('${TABLES}'.split(' ')[1])")
@@ -166,6 +169,31 @@ call $CASHIER POST /orders/send "{\"table_id\":\"$T7\",\"items\":[{\"item_id\":\
 call $CASHIER POST /orders/$O7/bill '{}' "$OUTLET"; B7=$(jget bill.id)
 call $MANAGER POST /orders/$O7/cancel '{"reason":"customer left before paying"}' "$OUTLET"
 expect "a void bill cannot be deleted" 409 $OWNER DELETE /bills/$B7 '{"reason":"try anyway"}' "$OUTLET"
+
+echo "== bulk delete: many bills in one call, one shared reason, a bad id among them doesn't block the rest =="
+declare -a BULKID
+bi=0
+for n in 2 3 4; do
+  bi=$((bi+1))
+  Tn=$(node -e "console.log('${TABLES}'.split(' ')[$n])")
+  call $CASHIER POST /orders/send "{\"table_id\":\"$Tn\",\"items\":[{\"item_id\":\"$ITEM\",\"qty\":1}]}" "$OUTLET"; ORDn=$(jget id)
+  call $CASHIER POST /orders/$ORDn/bill '{}' "$OUTLET"; BULKID[$bi]=$(jget bill.id)
+  TOTALn=$(jget bill.grand_total)
+  call $CASHIER POST /bills/${BULKID[$bi]}/pay "{\"payments\":[{\"method\":\"cash\",\"amount\":$TOTALn}]}" "$OUTLET"
+done
+expect "cashier cannot bulk-delete (403)" 403 $CASHIER POST /bills/delete-bulk "{\"ids\":[\"${BULKID[1]}\"],\"reason\":\"nope\"}" "$OUTLET"
+expect "a reason is required" 400 $OWNER POST /bills/delete-bulk "{\"ids\":[\"${BULKID[1]}\"],\"reason\":\"\"}" "$OUTLET"
+expect "at least one id is required" 400 $OWNER POST /bills/delete-bulk '{"ids":[],"reason":"month-end cleanup"}' "$OUTLET"
+expect "owner bulk-deletes 2 real bills plus one already-deleted bill in the same call" 200 $OWNER POST /bills/delete-bulk "{\"ids\":[\"${BULKID[1]}\",\"${BULKID[2]}\",\"${BILLID[2]}\"],\"reason\":\"month-end cleanup\"}" "$OUTLET"
+node -e "
+const r=JSON.parse(require('fs').readFileSync('$OUT','utf8'));
+const byId=Object.fromEntries(r.results.map(x=>[x.id,x]));
+process.exit(r.count===3 && r.deleted===2
+  && byId['${BULKID[1]}']?.deleted===true && byId['${BULKID[2]}']?.deleted===true
+  && byId['${BILLID[2]}']?.deleted===false && typeof byId['${BILLID[2]}'].error==='string'
+  ? 0 : 1)" && ok "2 of 3 deleted; the one already-deleted bill is reported per-id, not fatal to the batch" || bad "bulk delete result shape is wrong"
+expect "bulk-deleted bill #1's row is gone" 404 $CASHIER GET /bills/${BULKID[1]} "" "$OUTLET"
+call $CASHIER GET /bills/${BULKID[3]} "" "$OUTLET"; hasnt "the bill left out of the batch is still live" '"deleted":true'
 
 echo "== persists after logout/login (it is read from the database, not the token) =="
 OWNER=$(login owner@demo.local $SEED_PASSWORD admin)
