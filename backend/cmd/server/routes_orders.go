@@ -2,7 +2,6 @@ package main
 
 import (
 	"github.com/crew/online-pos/backend/internal/auth"
-	"github.com/crew/online-pos/backend/internal/qr"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -10,7 +9,7 @@ import (
 // r is already authenticated (RequireUser) and outlet-scoped (X-Outlet-ID).
 func registerOrders(r chi.Router, d *Deps) {
 	o := d.Orders
-	q := qr.New(d.DB, o, d.Notifier)
+	q := d.QR
 	order := auth.Perm("order.create")
 	seeOrders := auth.AnyPerm("order.create", "order.void", "bill.generate", "report.view")
 
@@ -57,9 +56,18 @@ func registerOrders(r chi.Router, d *Deps) {
 	r.With(auth.Perm("qr.approve")).Post("/qr/sessions/{id}/approve", q.Approve)
 	r.With(auth.Perm("qr.approve")).Post("/qr/sessions/{id}/reject", q.Reject)
 	r.With(auth.Perm("qr.approve")).Post("/qr/sessions/{id}/close", q.Close)
+	// pay-first QR: the cashier confirms UPI / counter payments, which sends the order to the kitchen
+	r.With(auth.Perm("bill.generate")).Get("/qr/checkouts", q.Checkouts)
+	r.With(auth.Perm("bill.generate")).Post("/qr/checkouts/{id}/confirm", q.CheckoutConfirm)
+	r.With(auth.Perm("bill.generate")).Post("/qr/checkouts/{id}/reject", q.CheckoutReject)
 
 	// notifications + live stream ticket (any panel user of the outlet)
 	r.Get("/notifications", d.Notifier.List)
 	r.Post("/notifications/read", d.Notifier.MarkRead)
 	r.Post("/stream/ticket", d.Notifier.Ticket)
+
+	// notifications on this phone even when the app is closed (Web Push)
+	r.Get("/push/key", d.Push.Key)
+	r.Post("/push/subscribe", d.Push.Subscribe)
+	r.Post("/push/unsubscribe", d.Push.Unsubscribe)
 }

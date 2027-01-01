@@ -3,11 +3,13 @@ import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAuth } from '@/stores/auth'
 import HeaderControls from '@shared/ui/HeaderControls.vue'
+import AlertBell from '@/admin/components/AlertBell.vue'
 import { moduleNav } from '@/admin/modules'
 
 const auth = useAuth()
 const route = useRoute()
 const open = ref(false)
+const bell = ref(null)
 
 // the menu only lists pages this user is allowed to open
 const base = [
@@ -36,7 +38,7 @@ watch(() => route.path, () => { open.value = false })
       <button class="btn btn-ghost burger" aria-label="Menu" @click="open = !open">☰</button>
       <strong class="brand">Vyoma Admin</strong>
       <span class="spacer" />
-      <HeaderControls />
+      <HeaderControls @before-logout="bell?.forget()"><AlertBell ref="bell" /></HeaderControls>
     </header>
 
     <div class="body">

@@ -4,12 +4,14 @@ package notify
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"time"
 
 	"github.com/crew/online-pos/backend/internal/auth"
 	"github.com/crew/online-pos/backend/internal/httpx"
+	"github.com/crew/online-pos/backend/internal/push"
 	"github.com/crew/online-pos/backend/internal/realtime"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -17,6 +19,8 @@ import (
 type Notifier struct {
 	DB  *pgxpool.Pool
 	Hub *realtime.Hub
+	// Push also rings staff phones that turned notifications on in the Admin app (nil = off).
+	Push *push.Service
 }
 
 func New(db *pgxpool.Pool, hub *realtime.Hub) *Notifier { return &Notifier{DB: db, Hub: hub} }
@@ -36,6 +40,9 @@ func (n *Notifier) Send(ctx context.Context, outletID string, audience []string,
 	if err != nil {
 		log.Printf("notify: %v", err)
 		return
+	}
+	if n.Push != nil {
+		n.Push.ToRoles(outletID, audience, push.Message{Title: title, Body: body, URL: "/", Tag: fmt.Sprintf("n-%d", id)})
 	}
 	n.Hub.Publish(outletID, audience, realtime.Event{Type: "notification", Data: map[string]any{
 		"id": id, "type": typ, "title": title, "body": body, "data": data, "created_at": created,

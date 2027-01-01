@@ -87,7 +87,10 @@ type outletSettings struct {
 	ServiceChargeBP int    `json:"service_charge_bp"`
 	QREnabled       bool   `json:"qr_enabled"`
 	QRAutoAccept    bool   `json:"qr_auto_accept"`
-	TakeawayDirect  bool   `json:"takeaway_direct"` // true: takeaway is billed directly, no KOT to the kitchen
+	// Pointers: an older settings screen that does not send them leaves the saved values alone.
+	QRAccent       *string `json:"qr_accent"`       // colour of the customer QR menu, #rrggbb
+	QRPayFirst     *bool   `json:"qr_pay_first"`    // guests pay before the order goes to the kitchen
+	TakeawayDirect bool    `json:"takeaway_direct"` // true: takeaway is billed directly, no KOT to the kitchen
 	// Role limit for discounts, basis points of the bill (1000 = 10%). The owner is never limited.
 	// Pointers so an older settings screen that does not send them leaves the saved limits alone.
 	CashierMaxDiscountBP *int `json:"cashier_max_discount_bp"`
@@ -120,11 +123,11 @@ func (h *Handler) GetOutlet(w http.ResponseWriter, r *http.Request) {
 		SELECT id::text, name, COALESCE(address,''), COALESCE(city,''), COALESCE(state_code,''), COALESCE(phone,''),
 		       COALESCE(gstin,''), COALESCE(fssai,''), COALESCE(upi_id,''),
 		       tax_mode, gst_rate_bp, price_mode, service_charge_bp, qr_enabled, qr_auto_accept, takeaway_direct,
-		       cashier_max_discount_bp, manager_max_discount_bp
+		       cashier_max_discount_bp, manager_max_discount_bp, qr_accent, qr_pay_first
 		FROM core.outlets WHERE id=$1::bigint`, auth.OutletID(r.Context())).
 		Scan(&o.ID, &o.Name, &o.Address, &o.City, &o.StateCode, &o.Phone, &o.GSTIN, &o.FSSAI, &o.UPIID,
 			&o.TaxMode, &o.GSTRateBP, &o.PriceMode, &o.ServiceChargeBP, &o.QREnabled, &o.QRAutoAccept, &o.TakeawayDirect,
-			&o.CashierMaxDiscountBP, &o.ManagerMaxDiscountBP)
+			&o.CashierMaxDiscountBP, &o.ManagerMaxDiscountBP, &o.QRAccent, &o.QRPayFirst)
 	if err != nil {
 		httpx.Fail(w, err)
 		return
@@ -135,6 +138,7 @@ func (h *Handler) GetOutlet(w http.ResponseWriter, r *http.Request) {
 var (
 	gstinRe = regexp.MustCompile(`^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$`)
 	upiRe   = regexp.MustCompile(`^[a-zA-Z0-9.\-_]{2,64}@[a-zA-Z0-9]{2,32}$`)
+	colorRe = regexp.MustCompile(`^#[0-9a-f]{6}$`)
 	fssaiRe = regexp.MustCompile(`^[0-9]{14}$`)
 )
 
@@ -147,6 +151,9 @@ func (h *Handler) UpdateOutlet(w http.ResponseWriter, r *http.Request) {
 	in.GSTIN = strings.ToUpper(strings.TrimSpace(in.GSTIN))
 	in.UPIID = strings.TrimSpace(in.UPIID)
 	in.FSSAI = strings.TrimSpace(in.FSSAI)
+	if in.QRAccent != nil {
+		*in.QRAccent = strings.ToLower(strings.TrimSpace(*in.QRAccent))
+	}
 
 	var msg string
 	switch {
@@ -166,6 +173,8 @@ func (h *Handler) UpdateOutlet(w http.ResponseWriter, r *http.Request) {
 		msg = "UPI ID is not valid (for example shopname@bank)"
 	case in.FSSAI != "" && !fssaiRe.MatchString(in.FSSAI):
 		msg = "FSSAI number must be 14 digits"
+	case in.QRAccent != nil && !colorRe.MatchString(*in.QRAccent):
+		msg = "choose a valid colour for the QR menu"
 	case len(in.StateCode) > 2:
 		msg = "invalid state code"
 	case in.CashierMaxDiscountBP != nil && (*in.CashierMaxDiscountBP < 0 || *in.CashierMaxDiscountBP > 10000),
@@ -184,11 +193,12 @@ func (h *Handler) UpdateOutlet(w http.ResponseWriter, r *http.Request) {
 		UPDATE core.outlets SET name=$2, address=NULLIF($3,''), city=NULLIF($4,''), state_code=NULLIF($5,''), phone=NULLIF($6,''),
 		       gstin=NULLIF($7,''), fssai=NULLIF($8,''), upi_id=NULLIF($9,''),
 		       tax_mode=$10, gst_rate_bp=$11, price_mode=$12, service_charge_bp=$13, qr_enabled=$14, qr_auto_accept=$15, takeaway_direct=$16,
-		       cashier_max_discount_bp=COALESCE($17, cashier_max_discount_bp), manager_max_discount_bp=COALESCE($18, manager_max_discount_bp)
+		       cashier_max_discount_bp=COALESCE($17, cashier_max_discount_bp), manager_max_discount_bp=COALESCE($18, manager_max_discount_bp),
+		       qr_accent=COALESCE($19, qr_accent), qr_pay_first=COALESCE($20, qr_pay_first)
 		WHERE id=$1::bigint`,
 		auth.OutletID(r.Context()), in.Name, in.Address, in.City, in.StateCode, in.Phone,
 		in.GSTIN, in.FSSAI, in.UPIID, in.TaxMode, in.GSTRateBP, in.PriceMode, in.ServiceChargeBP, in.QREnabled, in.QRAutoAccept, in.TakeawayDirect,
-		in.CashierMaxDiscountBP, in.ManagerMaxDiscountBP)
+		in.CashierMaxDiscountBP, in.ManagerMaxDiscountBP, in.QRAccent, in.QRPayFirst)
 	if err != nil {
 		httpx.Fail(w, err)
 		return

@@ -7,4 +7,5 @@ export default appConfig({
   name: 'Vyoma POS',
   shortName: 'Vyoma POS',
   description: 'Billing, kitchen and back office for restaurants',
+  push: true,
 })

@@ -26,6 +26,11 @@ type Config struct {
 	ClientIPSkip int
 	// MarketingToken: secret for POST /api/marketing/leads/capture (website / WhatsApp bot / ad forms). Min 16 chars; empty = route off.
 	MarketingToken string
+	// PushContact is told to the phone push services (Apple / Google ask for one): a mailto: or https: address.
+	PushContact string
+	// RazorpayURL is only changed by the tests.
+	RazorpayURL string
+
 	// CRM "forgot password" email (see internal/auth/crm_reset.go)
 	BrevoAPIKey        string
 	MailFrom           string
@@ -59,6 +64,8 @@ func Load() (*Config, error) {
 		ClientIPHeader: get("CLIENT_IP_HEADER", ""),
 		ClientIPSkip:   getInt("CLIENT_IP_SKIP", 0),
 		MarketingToken: get("MARKETING_SERVICE_TOKEN", ""),
+		PushContact:    get("PUSH_CONTACT", ""),
+		RazorpayURL:    get("RAZORPAY_API_URL", "https://api.razorpay.com"),
 
 		BrevoAPIKey:        get("BREVO_API_KEY", ""),
 		MailFrom:           get("MAIL_FROM", ""),
@@ -73,6 +80,15 @@ func Load() (*Config, error) {
 	for _, o := range strings.Split(get("CORS_ORIGINS", "http://localhost:5173,http://localhost:5174,http://localhost:5175,http://localhost:5176"), ",") {
 		if o = strings.TrimSpace(o); o != "" {
 			c.CORSOrigins = append(c.CORSOrigins, o)
+		}
+	}
+	if c.PushContact == "" { // our own site is a valid contact; the placeholder is only used on a developer's PC
+		c.PushContact = "mailto:push@example.com"
+		for _, o := range c.CORSOrigins {
+			if strings.HasPrefix(o, "https://") {
+				c.PushContact = o
+				break
+			}
 		}
 	}
 	if c.DatabaseURL == "" {

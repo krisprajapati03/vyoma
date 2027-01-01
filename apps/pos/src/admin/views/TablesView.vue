@@ -138,7 +138,7 @@ const confirmRemove = async () => {
             <select class="input" v-model="bulkForm.area_id"><option value="">No area</option><option v-for="a in areas" :key="a.id" :value="a.id">{{ a.name }}</option></select>
           </label>
         </div>
-        <p class="hint">Creates {{ bulkForm.prefix }}1 to {{ bulkForm.prefix }}{{ bulkForm.count }}. Names that already exist are skipped.</p>
+        <p class="hint">Creates {{ bulkForm.prefix.trim() }}1 to {{ bulkForm.prefix.trim() }}{{ bulkForm.count }}. Names that already exist are skipped.</p>
       </form>
       <template #footer><button class="btn btn-outline" @click="bulkForm = null">Cancel</button><button class="btn" form="bulkform" :disabled="busy">Create</button></template>
     </Modal>
@@ -152,7 +152,7 @@ const confirmRemove = async () => {
 </template>
 
 <style scoped>
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
 .tcard { padding: 12px; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 .tn { font-size: 18px; font-weight: 800; }
 .area { display: inline-flex; border: 1px solid var(--c-border-strong); border-radius: 999px; overflow: hidden; }
